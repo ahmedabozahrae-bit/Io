@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "UserPrivateInfo": {
+      "title": "User Private Info",
+      "description": "Private PII record isolated under users/{userId}/private/info strictly readable and writable by the account owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified Google account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Google account display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Google profile avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        }
+      },
+      "required": ["ownerId", "email", "displayName", "photoURL", "createdAt", "updatedAt"]
+    },
+    "PlayerSave": {
+      "title": "Player Cloud Save",
+      "description": "Synced ASHFALL: ZERO gameplay progression, coins, unlocks, and selected loadout owned by a single verified user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "callsign": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "In-game player callsign."
+        },
+        "xp": { "type": "number", "description": "Total earned experience points." },
+        "level": { "type": "number", "description": "Derived player level." },
+        "coins": { "type": "number", "description": "Current shop currency balance." },
+        "selectedOperator": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Currently equipped operator ID."
+        },
+        "selectedPrimary": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Currently equipped primary weapon ID."
+        },
+        "selectedFinish": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Currently equipped weapon finish ID."
+        },
+        "selectedGlove": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Currently equipped glove style ID."
+        },
+        "ownedOperators": { "type": "array", "description": "Bounded list of unlocked operator IDs (max 64)." },
+        "ownedSkins": { "type": "array", "description": "Bounded list of unlocked weapon skin IDs (max 64)." },
+        "redeemedCodes": { "type": "array", "description": "Bounded list of redeemed promo codes (max 32)." },
+        "endlessBestWave": { "type": "number", "description": "Highest Endless mode wave reached." },
+        "endlessBestScore": { "type": "number", "description": "Highest Endless mode score achieved." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server last-update timestamp." }
+      },
+      "required": [
+        "ownerId", "callsign", "xp", "level", "coins",
+        "selectedOperator", "selectedPrimary", "selectedFinish", "selectedGlove",
+        "ownedOperators", "ownedSkins", "redeemedCodes",
+        "endlessBestWave", "endlessBestScore", "createdAt", "updatedAt"
+      ]
+    },
+    "PlayerDirectoryEntry": {
+      "title": "Public Player ID Lookup",
+      "description": "Zero-PII lookup record keyed by unique Player ID (AZ-XXXXXX) for exact-ID friend lookup (get-only, no list).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "playerId": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^AZ-[A-Z2-9]{6}$",
+          "description": "Unique shareable Player ID code."
+        },
+        "callsign": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Public in-game display name (no email)."
+        },
+        "selectedOperator": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Currently equipped operator ID."
+        },
+        "level": {
+          "type": "number",
+          "description": "Public player level."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "playerId", "callsign", "selectedOperator", "level", "createdAt", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "Friend Request & Friendship",
+      "description": "Scoped friendship record keyed by {fromUid}_{toUid}. Accepting sets status to accepted so both users see each other cleanly.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromPlayerId": { "type": "string", "maxLength": 12, "pattern": "^AZ-[A-Z2-9]{6}$" },
+        "fromName": { "type": "string", "maxLength": 24 },
+        "toUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toPlayerId": { "type": "string", "maxLength": 12, "pattern": "^AZ-[A-Z2-9]{6}$" },
+        "toName": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "fromUid", "fromPlayerId", "fromName", "toUid", "toPlayerId", "toName", "status", "createdAt", "updatedAt"]
+    },
+    "GameInvite": {
+      "title": "Online 4v4 Game Invite",
+      "description": "Real-time multiplayer match invitation between accepted friends carrying a 6-char room code.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromPlayerId": { "type": "string", "maxLength": 12, "pattern": "^AZ-[A-Z2-9]{6}$" },
+        "fromName": { "type": "string", "maxLength": 24 },
+        "toUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toName": { "type": "string", "maxLength": 24 },
+        "roomCode": { "type": "string", "maxLength": 8, "pattern": "^[A-Z2-9]{6}$" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "fromPlayerId", "fromName", "toUid", "toName", "roomCode", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private Google profile PII strictly restricted to owner read/write."
+    },
+    "/players/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerSave" },
+      "description": "Player cloud progression document strictly restricted to owner read/write."
+    },
+    "/playerDirectory/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerDirectoryEntry" },
+      "description": "Zero-PII exact-ID lookup directory for adding friends (no list allowed)."
+    },
+    "/friendRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests & accepted friendships visible strictly to sender and recipient."
+    },
+    "/gameInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/GameInvite" },
+      "description": "Real-time multiplayer room invitations restricted to accepted friends."
+    }
+  }
+}

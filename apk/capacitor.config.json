@@ -1,0 +1,15 @@
+{
+  "appId": "com.ashfallzero.game",
+  "appName": "ASHFALL ZERO",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "backgroundColor": "#0b0f14",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

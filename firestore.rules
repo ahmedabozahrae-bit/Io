@@ -1,0 +1,317 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPlayerCode(code) {
+      return code is string && code.size() == 9 && code.matches('^AZ-[A-Z2-9]{6}$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z2-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Zero-Trust ABAC helper: verifies two UIDs have an accepted friendship record
+    function isFriend(a, b) {
+      return (exists(/databases/$(database)/documents/friendRequests/$(a + '_' + b))
+          && get(/databases/$(database)/documents/friendRequests/$(a + '_' + b)).data.status == 'accepted')
+        || (exists(/databases/$(database)/documents/friendRequests/$(b + '_' + a))
+          && get(/databases/$(database)/documents/friendRequests/$(b + '_' + a)).data.status == 'accepted');
+    }
+
+    // Validation blueprint: UserPrivateInfo
+    function isValidUserPrivateInfo(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 80
+        && data.photoURL is string && data.photoURL.size() <= 512
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PlayerSave
+    function isValidPlayerSave(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.callsign is string && data.callsign.size() >= 1 && data.callsign.size() <= 24
+        && data.xp is number && data.xp >= 0 && data.xp <= 100000000
+        && data.level is number && data.level >= 1 && data.level <= 999
+        && data.coins is number && data.coins >= 0 && data.coins <= 100000000
+        && data.selectedOperator is string && data.selectedOperator.size() >= 1 && data.selectedOperator.size() <= 48 && data.selectedOperator.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.selectedPrimary is string && data.selectedPrimary.size() >= 1 && data.selectedPrimary.size() <= 48 && data.selectedPrimary.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.selectedFinish is string && data.selectedFinish.size() >= 1 && data.selectedFinish.size() <= 48 && data.selectedFinish.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.selectedGlove is string && data.selectedGlove.size() >= 1 && data.selectedGlove.size() <= 48 && data.selectedGlove.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownedOperators is list && data.ownedOperators.size() >= 1 && data.ownedOperators.size() <= 64 && data.ownedOperators[0] is string
+        && data.ownedSkins is list && data.ownedSkins.size() >= 1 && data.ownedSkins.size() <= 64 && data.ownedSkins[0] is string
+        && data.redeemedCodes is list && data.redeemedCodes.size() <= 32 && (data.redeemedCodes.size() == 0 || data.redeemedCodes[0] is string)
+        && data.endlessBestWave is number && data.endlessBestWave >= 0 && data.endlessBestWave <= 9999
+        && data.endlessBestScore is number && data.endlessBestScore >= 0 && data.endlessBestScore <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PlayerDirectoryEntry (zero PII, exact-ID lookup only)
+    function isValidDirectoryEntry(data, playerId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.playerId is string && data.playerId == playerId && isValidPlayerCode(data.playerId)
+        && data.callsign is string && data.callsign.size() >= 1 && data.callsign.size() <= 24
+        && data.selectedOperator is string && data.selectedOperator.size() >= 1 && data.selectedOperator.size() <= 48 && data.selectedOperator.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.level is number && data.level >= 1 && data.level <= 999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: FriendRequest
+    function isValidFriendRequest(data, reqId) {
+      return data.ownerId is string
+        && data.fromUid is string && isValidId(data.fromUid)
+        && data.toUid is string && isValidId(data.toUid)
+        && data.ownerId == data.fromUid
+        && data.fromUid != data.toUid
+        && reqId == (data.fromUid + '_' + data.toUid)
+        && isValidPlayerCode(data.fromPlayerId)
+        && isValidPlayerCode(data.toPlayerId)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 24
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 24
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: GameInvite
+    function isValidGameInvite(data, inviteId) {
+      return data.fromUid is string && isValidId(data.fromUid)
+        && data.toUid is string && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && inviteId == (data.fromUid + '_' + data.toUid)
+        && isValidPlayerCode(data.fromPlayerId)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 24
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 24
+        && isValidRoomCode(data.roomCode)
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Split PII collection: strictly owner-only read/write, no list
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isOwner(userId)
+        && incoming().keys().hasAll(['ownerId', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidUserPrivateInfo(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isOwner(userId)
+        && isValidUserPrivateInfo(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Player progression cloud save: strictly owner-only read/write, no list scraping
+    match /players/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll([
+          'ownerId', 'callsign', 'xp', 'level', 'coins',
+          'selectedOperator', 'selectedPrimary', 'selectedFinish', 'selectedGlove',
+          'ownedOperators', 'ownedSkins', 'redeemedCodes',
+          'endlessBestWave', 'endlessBestScore', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'callsign', 'xp', 'level', 'coins',
+          'selectedOperator', 'selectedPrimary', 'selectedFinish', 'selectedGlove',
+          'ownedOperators', 'ownedSkins', 'redeemedCodes',
+          'endlessBestWave', 'endlessBestScore', 'createdAt', 'updatedAt'
+        ])
+        && isValidPlayerSave(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerSave(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'callsign', 'xp', 'level', 'coins',
+          'selectedOperator', 'selectedPrimary', 'selectedFinish', 'selectedGlove',
+          'ownedOperators', 'ownedSkins', 'redeemedCodes',
+          'endlessBestWave', 'endlessBestScore', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Zero-PII unique Player ID lookup: signed-in users can fetch by exact ID only (no list scraping)
+    match /playerDirectory/{playerId} {
+      allow get: if isVerified() && isValidPlayerCode(playerId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidPlayerCode(playerId)
+        && incoming().keys().hasAll(['ownerId', 'playerId', 'callsign', 'selectedOperator', 'level', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'playerId', 'callsign', 'selectedOperator', 'level', 'createdAt', 'updatedAt'])
+        && isValidDirectoryEntry(incoming(), playerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidPlayerCode(playerId)
+        && isOwner(existing().ownerId)
+        && isValidDirectoryEntry(incoming(), playerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().playerId == existing().playerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['callsign', 'selectedOperator', 'level', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Friend requests & accepted friendships: strictly scoped to sender and recipient
+    match /friendRequests/{reqId} {
+      allow get: if isVerified()
+        && isValidId(reqId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isVerified()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(reqId)
+        && incoming().keys().hasAll([
+          'ownerId', 'fromUid', 'fromPlayerId', 'fromName',
+          'toUid', 'toPlayerId', 'toName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'fromUid', 'fromPlayerId', 'fromName',
+          'toUid', 'toPlayerId', 'toName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidFriendRequest(incoming(), reqId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/playerDirectory/$(incoming().toPlayerId))
+        && get(/databases/$(database)/documents/playerDirectory/$(incoming().toPlayerId)).data.ownerId == incoming().toUid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(reqId)
+        && isValidFriendRequest(incoming(), reqId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().fromPlayerId == existing().fromPlayerId
+        && incoming().toPlayerId == existing().toPlayerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Recipient accepts or declines a pending request
+          (existing().toUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'toName', 'updatedAt']))
+          // Sender can re-send a previously declined request
+          || (existing().fromUid == request.auth.uid
+            && existing().status == 'declined'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fromName', 'updatedAt']))
+        );
+      allow delete: if isVerified()
+        && isValidId(reqId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // Real-time online 4v4 game invites: restricted strictly to accepted friends
+    match /gameInvites/{inviteId} {
+      allow get: if isVerified()
+        && isValidId(inviteId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isVerified()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(inviteId)
+        && incoming().keys().hasAll([
+          'fromUid', 'fromPlayerId', 'fromName', 'toUid', 'toName',
+          'roomCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'fromUid', 'fromPlayerId', 'fromName', 'toUid', 'toName',
+          'roomCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidGameInvite(incoming(), inviteId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && isFriend(incoming().fromUid, incoming().toUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(inviteId)
+        && isValidGameInvite(incoming(), inviteId)
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().fromPlayerId == existing().fromPlayerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Sender refreshes roomCode when inviting again
+          (existing().fromUid == request.auth.uid
+            && isFriend(incoming().fromUid, incoming().toUid)
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['roomCode', 'fromName', 'status', 'updatedAt']))
+          // Recipient accepts or declines
+          || (existing().toUid == request.auth.uid
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'toName', 'updatedAt']))
+        );
+      allow delete: if isVerified()
+        && isValidId(inviteId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+  }
+}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141b24"/>
+      <stop offset="100%" stop-color="#090c10"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff3b4d"/>
+      <stop offset="100%" stop-color="#b81726"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <polygon points="256,56 446,256 256,456 66,256" fill="none" stroke="url(#accent)" stroke-width="22"/>
+  <polygon points="256,96 406,256 256,416 106,256" fill="none" stroke="#2a3545" stroke-width="6"/>
+  <line x1="256" y1="30" x2="256" y2="112" stroke="#eef4f8" stroke-width="14" stroke-linecap="square"/>
+  <line x1="256" y1="400" x2="256" y2="482" stroke="#eef4f8" stroke-width="14" stroke-linecap="square"/>
+  <line x1="30" y1="256" x2="112" y2="256" stroke="#eef4f8" stroke-width="14" stroke-linecap="square"/>
+  <line x1="400" y1="256" x2="482" y2="256" stroke="#eef4f8" stroke-width="14" stroke-linecap="square"/>
+  <text x="256" y="294" text-anchor="middle" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="148" letter-spacing="-8" fill="#eef4f8">AZ</text>
+  <rect x="196" y="324" width="120" height="12" rx="2" fill="url(#accent)"/>
+</svg>
