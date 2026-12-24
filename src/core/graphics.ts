@@ -69,7 +69,7 @@ export function detectGraphicsProfile(): GraphicsProfile {
     return {
       isSoftwareGl: false,
       gpuName,
-      tier: 'high',
+      tier: 'ultra',
       ultra: true,
       maxDpr: Math.min(dpr, 2.0),
       shadowSize: Math.min(4096, maxTexSize >= 4096 ? 4096 : 2048),
@@ -80,11 +80,12 @@ export function detectGraphicsProfile(): GraphicsProfile {
   }
 
   if (isStrongGpu && mem >= 4 && cores >= 4 && !isWeakGpu) {
+    const isDesktopUltra = !isMobile && cores >= 8 && mem >= 8;
     return {
       isSoftwareGl: false,
       gpuName,
-      tier: 'high',
-      ultra: !isMobile && cores >= 8 && mem >= 8,
+      tier: isDesktopUltra ? 'ultra' : 'high',
+      ultra: isDesktopUltra,
       maxDpr: Math.min(dpr, isMobile ? 1.75 : 2.0),
       shadowSize: 2048,
       texSize: 512,

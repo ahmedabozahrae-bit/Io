@@ -20,6 +20,7 @@ export interface InputFrame {
   pauseJustPressed: boolean;
   handFlexJustPressed: boolean;
   handTierJustPressed: boolean;
+  fpRigToggleJustPressed: boolean;
   activeDevice: 'desktop' | 'touch' | 'gamepad';
 }
 
@@ -90,6 +91,7 @@ export class InputLayer {
   private edgePause = false;
   private edgeHandFlex = false;
   private edgeHandTier = false;
+  private edgeFpRigToggle = false;
   private edgeSlot = 0;
 
   // Injected debug actions
@@ -300,6 +302,7 @@ export class InputLayer {
     this.edgePause = false;
     this.edgeHandFlex = false;
     this.edgeHandTier = false;
+    this.edgeFpRigToggle = false;
     this.edgeSlot = 0;
     this.injectedHolds.clear();
     this.resetGyroBaseline();
@@ -422,6 +425,10 @@ export class InputLayer {
     else if (code === 'Digit3') this.edgeSlot = 3;
     else if (code === 'KeyV') this.edgeHandFlex = true;
     else if (code === 'KeyU') this.edgeHandTier = true;
+    else if (code === 'F9') {
+      e.preventDefault();
+      this.edgeFpRigToggle = true;
+    }
     else if (code === 'Escape' || code === 'KeyP') this.edgePause = true;
   };
 
@@ -602,6 +609,7 @@ export class InputLayer {
     out.pauseJustPressed = this.edgePause;
     out.handFlexJustPressed = this.edgeHandFlex;
     out.handTierJustPressed = this.edgeHandTier;
+    out.fpRigToggleJustPressed = this.edgeFpRigToggle;
     out.activeDevice = this.activeDevice;
 
     // Consume edge triggers
@@ -615,6 +623,7 @@ export class InputLayer {
     this.edgePause = false;
     this.edgeHandFlex = false;
     this.edgeHandTier = false;
+    this.edgeFpRigToggle = false;
     this.edgeSlot = 0;
 
     return out;

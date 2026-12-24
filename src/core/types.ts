@@ -1,7 +1,14 @@
+import type { FpDebugStateSnapshot } from '../combat/fpArmsController';
+import type { HangarDebugSnapshot } from '../world/hangarShowcase';
+
 export type GameMode = 'assault' | 'endless' | 'online';
+export type LobbyQueueMode = 'solo' | 'duo' | 'squad';
+export type MapId = 'iron_bastion' | 'redline_oasis' | 'blackout_docks';
+export type LobbyTabId = 'lobby' | 'inventory' | 'shop' | 'missions' | 'profile';
+export type MatchmakingPhase = 'idle' | 'searching' | 'loading';
 export type TeamId = 'blue' | 'red';
 export type Difficulty = 'recruit' | 'veteran' | 'elite';
-export type QualityTier = 'low' | 'medium' | 'high';
+export type QualityTier = 'low' | 'medium' | 'high' | 'ultra';
 export type LightingState = 'afternoon' | 'dusk' | 'night' | 'storm';
 export type Language = 'en' | 'ar';
 export type WeaponId = 'vx9' | 'breaker12' | 'skylance' | 'sparrow' | 'longbow';
@@ -45,6 +52,160 @@ export type ScreenId =
   | 'paused'
   | 'upgrade'
   | 'results';
+
+export interface BRMapDef {
+  id: MapId;
+  nameEn: string;
+  nameAr: string;
+  regionEn: string;
+  regionAr: string;
+  sizeLabel: string;
+  playersLabel: string;
+  descEn: string;
+  descAr: string;
+  lighting: LightingState;
+  weather: 'clear' | 'drizzle' | 'storm';
+}
+
+export const BR_MAPS: Record<MapId, BRMapDef> = {
+  iron_bastion: {
+    id: 'iron_bastion',
+    nameEn: 'IRON BASTION',
+    nameAr: 'الحصن الحديدي',
+    regionEn: 'Airfield & Sandstone Hangars',
+    regionAr: 'المطار العسكري والحظائر الرملية',
+    sizeLabel: '4×4 KM',
+    playersLabel: '100 SIM',
+    descEn: 'Central military airfield, reinforced hangar bays, and open runway sightlines.',
+    descAr: 'قاعدة جوية مركزية مع حظائر محصنة ومدرج مفتوح للاشتباك.',
+    lighting: 'afternoon',
+    weather: 'clear',
+  },
+  redline_oasis: {
+    id: 'redline_oasis',
+    nameEn: 'REDLINE OASIS',
+    nameAr: 'واحة خط النار',
+    regionEn: 'Arid Canyon & Helipad Compound',
+    regionAr: 'وادي الصحراء ومجمع المروحيات',
+    sizeLabel: '6×6 KM',
+    playersLabel: '100 SIM',
+    descEn: 'High-heat desert compound framed by canyon ridges, palm groves, and bunker walls.',
+    descAr: 'مجمع صحراوي محاط بتلال صخرية وواحة نخيل وتحصينات دفاعية.',
+    lighting: 'dusk',
+    weather: 'clear',
+  },
+  blackout_docks: {
+    id: 'blackout_docks',
+    nameEn: 'BLACKOUT DOCKS',
+    nameAr: 'أرصفة التعتيم',
+    regionEn: 'Storm Cargo Port & Cranes',
+    regionAr: 'ميناء الشحن العاصف والرافعات',
+    sizeLabel: '4×4 KM',
+    playersLabel: '64 SIM',
+    descEn: 'Wet coastal container yard under floodlights, sea mist, and gantry crane corridors.',
+    descAr: 'ساحة حاويات ساحلية تحت الأضواء الكاشفة وضباب البحر والعواصف.',
+    lighting: 'storm',
+    weather: 'storm',
+  },
+};
+
+export interface MockFriendDef {
+  id: string;
+  callsign: string;
+  level: number;
+  operator: OperatorId;
+  weapon: WeaponId;
+  skin: WeaponFinishId;
+  roleEn: string;
+  roleAr: string;
+}
+
+export const MOCK_FRIENDS: MockFriendDef[] = [
+  {
+    id: 'mock_kestrel',
+    callsign: 'KESTREL-04',
+    level: 14,
+    operator: 'shadow',
+    weapon: 'longbow',
+    skin: 'cyan_ops',
+    roleEn: 'Recon Sniper',
+    roleAr: 'قناص استطلاع',
+  },
+  {
+    id: 'mock_tarik',
+    callsign: 'TARIK_EG',
+    level: 19,
+    operator: 'ironwall',
+    weapon: 'breaker12',
+    skin: 'slate',
+    roleEn: 'Breacher',
+    roleAr: 'مقتحم مدرع',
+  },
+  {
+    id: 'mock_nadia',
+    callsign: 'VALKYRIE_9',
+    level: 22,
+    operator: 'valkyrie',
+    weapon: 'vx9',
+    skin: 'crimson',
+    roleEn: 'Assault Lead',
+    roleAr: 'قائدة هجوم',
+  },
+  {
+    id: 'mock_rashid',
+    callsign: 'RASHID-X',
+    level: 11,
+    operator: 'striker',
+    weapon: 'sparrow',
+    skin: 'dune_viper',
+    roleEn: 'Flanker',
+    roleAr: 'هجوم جانبي',
+  },
+  {
+    id: 'mock_sara',
+    callsign: 'NOVA_77',
+    level: 26,
+    operator: 'aegis',
+    weapon: 'vx9',
+    skin: 'solar_gold',
+    roleEn: 'Support Tech',
+    roleAr: 'دعم تكتيكي',
+  },
+];
+
+export interface SquadSlotMember {
+  id: string;
+  callsign: string;
+  level: number;
+  operator: OperatorId;
+  weapon: WeaponId;
+  skin: WeaponFinishId;
+  ready: boolean;
+  isMock: true;
+}
+
+export interface DailyMissionState {
+  id: string;
+  titleEn: string;
+  titleAr: string;
+  progress: number;
+  target: number;
+  rewardCoins: number;
+  rewardXp: number;
+  claimed: boolean;
+}
+
+export interface PlayerStats {
+  matches: number;
+  wins: number;
+  kills: number;
+  deaths: number;
+  topTen: number;
+  headshots: number;
+  shotsFired: number;
+  shotsHit: number;
+  bestScore: number;
+}
 
 export type SkinTier = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
 
@@ -1086,6 +1247,12 @@ export interface ProgressionData {
   selectedPrimary: WeaponId;
   selectedFinish: WeaponFinishId;
   selectedGlove: GloveStyleId;
+  selectedQueueMode: LobbyQueueMode;
+  selectedMap: MapId;
+  squadSlots: SquadSlotMember[];
+  stats: PlayerStats;
+  missions: DailyMissionState[];
+  missionsDate: string;
   endlessBestWave: number;
   endlessBestScore: number;
   onboardingDone: boolean;
@@ -1202,6 +1369,17 @@ export interface HudSnapshot {
   selectedOperator: OperatorId;
   selectedSkin: WeaponFinishId;
   handTier: number;
+  fpRigDebug: FpDebugStateSnapshot;
+  // Battle Royale Lobby & Matchmaking state
+  lobbyTab: LobbyTabId;
+  queueMode: LobbyQueueMode;
+  selectedMap: MapId;
+  squadSlots: SquadSlotMember[];
+  matchmakingPhase: MatchmakingPhase;
+  matchmakingElapsed: number;
+  deployProgress: number;
+  deployTip: string;
+  hangarStats: HangarDebugSnapshot;
 }
 
 export const STRINGS: Record<Language, Record<string, string>> = {
@@ -1287,6 +1465,36 @@ export const STRINGS: Record<Language, Record<string, string>> = {
     notEnoughCoins: 'Not enough coins',
     training: 'TRAINING',
     sensitivity: 'SENSITIVITY',
+    // Battle Royale Lobby additions
+    lobby: 'LOBBY',
+    inventory: 'INVENTORY',
+    missions: 'MISSIONS',
+    profile: 'PROFILE',
+    startMatchmaking: 'START',
+    cancelMatchmaking: 'CANCEL',
+    matching: 'MATCHMAKING',
+    deploying: 'DEPLOYING TO ZONE',
+    solo: 'SOLO',
+    duo: 'DUO',
+    squad: 'SQUAD',
+    selectMap: 'SELECT MAP',
+    invite: 'INVITE',
+    mockSquadNote: 'Local mock squad (offline preview)',
+    mockCurrencyNote: 'Mock credits only — no real payments',
+    claim: 'CLAIM',
+    claimed: 'CLAIMED',
+    graphics: 'GRAPHICS',
+    audio: 'AUDIO',
+    language: 'LANGUAGE',
+    low: 'LOW',
+    medium: 'MEDIUM',
+    high: 'HIGH',
+    matchesLabel: 'MATCHES',
+    winsLabel: 'WINS',
+    kdLabel: 'K/D RATIO',
+    top10Label: 'TOP 10',
+    headshotLabel: 'HEADSHOTS',
+    bestScoreLabel: 'BEST SCORE',
   },
   ar: {
     play: 'انطلاق',
@@ -1358,7 +1566,7 @@ export const STRINGS: Record<Language, Record<string, string>> = {
     shop: 'المتجر',
     operators: 'الشخصيات',
     weaponSkins: 'إسكنات الأسلحة',
-    coins: 'عملة',
+    coins: 'رصيد',
     buy: 'شراء',
     redeemTitle: 'إدخال الكود',
     redeemPlaceholder: 'أدخل الكود هنا...',
@@ -1367,8 +1575,38 @@ export const STRINGS: Record<Language, Record<string, string>> = {
     redeemInvalid: 'كود غير صحيح',
     crouch: 'جلوس',
     smoothing: 'انسيابية التصويب',
-    notEnoughCoins: 'العملات غير كافية',
+    notEnoughCoins: 'الرصيد غير كافٍ',
     training: 'التدريب',
     sensitivity: 'الحساسية',
+    // Battle Royale Lobby additions
+    lobby: 'اللوبي',
+    inventory: 'المخزون',
+    missions: 'المهام اليومية',
+    profile: 'الملف الشخصي',
+    startMatchmaking: 'ابدأ',
+    cancelMatchmaking: 'إلغاء',
+    matching: 'جارٍ البحث عن مباراة',
+    deploying: 'جارٍ التحميل والإنزال',
+    solo: 'فردي',
+    duo: 'ثنائي',
+    squad: 'سكواد',
+    selectMap: 'اختيار الخريطة',
+    invite: 'دعوة',
+    mockSquadNote: 'فريق تجريبي محلي (بدون سيرفر أونلاين)',
+    mockCurrencyNote: 'عملة افتراضية تجريبية — لا يوجد دفع حقيقي',
+    claim: 'استلام',
+    claimed: 'تم الاستلام',
+    graphics: 'الجرافيك',
+    audio: 'الصوت',
+    language: 'اللغة',
+    low: 'منخفض',
+    medium: 'متوسط',
+    high: 'عالي',
+    matchesLabel: 'المباريات',
+    winsLabel: 'الانتصارات',
+    kdLabel: 'معدل K/D',
+    top10Label: 'أفضل 10',
+    headshotLabel: 'إصابة الرأس',
+    bestScoreLabel: 'أعلى نقاط',
   },
 };

@@ -1,14 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import lobbyPassBanner from '../assets/images/lobby_pass_banner_1798013796594.jpg';
-import lobbyShopBanner from '../assets/images/lobby_shop_banner_1798013796699.jpg';
 import lobbyMapThumb from '../assets/images/lobby_map_thumb_1798013796185.jpg';
+import mapRedlineOasis from '../assets/images/map_redline_oasis_1798102215396.jpg';
+import mapBlackoutDocks from '../assets/images/map_blackout_docks_1798102216756.jpg';
 import { GameEngine } from '../core/engine';
+import { DEFAULT_STATS, xpForLevel } from '../core/storage';
+import type { CameraDebugView, RandomMicroAction } from '../world/hangarShowcase';
+import type { WaitStanceId } from '../world/weaponSocketConfig';
 import {
+  BR_MAPS,
   Difficulty,
   GameMode,
   GLOVE_STYLES,
   GloveStyleId,
   HudSnapshot,
+  LobbyQueueMode,
+  LobbyTabId,
+  MapId,
+  MOCK_FRIENDS,
   OperatorId,
   OPERATORS,
   SettingsData,
@@ -22,25 +30,34 @@ import {
   WEAPONS,
 } from '../core/types';
 import {
+  Award,
   Check,
   ChevronLeft,
+  Clock,
   Coins,
   Copy,
   Crosshair,
   Eye,
+  Globe,
   KeyRound,
   Lock,
+  MapPin,
+  Package,
   Plus,
   RotateCcw,
   Settings,
-  Share2,
   Shield,
   ShoppingBag,
-  Sliders,
+  SlidersHorizontal,
   Sparkles,
+  Target,
   Trophy,
+  User,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 
 interface MenusProps {
@@ -48,6 +65,19 @@ interface MenusProps {
   hud: HudSnapshot;
   settings: SettingsData;
   layout: TouchButtonLayout[];
+}
+
+const MAP_IMAGES: Record<MapId, string> = {
+  iron_bastion: lobbyMapThumb,
+  redline_oasis: mapRedlineOasis,
+  blackout_docks: mapBlackoutDocks,
+};
+
+function formatClock(sec: number): string {
+  const total = Math.max(0, Math.floor(sec));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export function Menus({ engine, hud, settings, layout }: MenusProps) {
@@ -59,37 +89,57 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
   const [draftLayout, setDraftLayout] = useState<TouchButtonLayout[]>(layout);
   const [joinCode, setJoinCode] = useState<string>(() => engine.getPendingInviteCode());
   const [copied, setCopied] = useState(false);
+
+  // Lobby sub-modals & tabs
+  const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [invTab, setInvTab] = useState<'outfits' | 'weapons' | 'finishes' | 'gloves'>('outfits');
   const [shopTab, setShopTab] = useState<'operators' | 'skins' | 'weapons'>('operators');
   const [previewOp, setPreviewOp] = useState<OperatorId>(engine.progression.selectedOperator);
   const [previewWeapon, setPreviewWeapon] = useState<WeaponId>(engine.progression.selectedPrimary);
   const [previewSkin, setPreviewSkin] = useState<WeaponFinishId>(engine.progression.selectedFinish);
   const [redeemInput, setRedeemInput] = useState('');
   const [shopMsg, setShopMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [sharedLink, setSharedLink] = useState(false);
-  const [copiedRoomCode, setCopiedRoomCode] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'graphics' | 'audio' | 'controls' | 'language'>('graphics');
+  const [rigDebugOpen, setRigDebugOpen] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+
   const dragRotateRef = useRef<{ active: boolean; x: number }>({ active: false, x: 0 });
   const prevScreenRef = useRef<string>(hud.screen);
+  const prevTabRef = useRef<LobbyTabId>(hud.lobbyTab);
+  const pendingShopJumpRef = useRef<{ tab: 'operators' | 'skins'; op?: OperatorId; skin?: WeaponFinishId } | null>(null);
 
-  // Reset Shop preview state cleanly whenever entering Shop
+  // Sync 3D preview only while actively browsing Shop screen or Shop tab
   useEffect(() => {
-    const prev = prevScreenRef.current;
+    const prevScr = prevScreenRef.current;
+    const prevTab = prevTabRef.current;
     prevScreenRef.current = hud.screen;
-    if (hud.screen === 'shop' && prev !== 'shop') {
-      setPreviewOp(engine.progression.selectedOperator);
+    prevTabRef.current = hud.lobbyTab;
+
+    const nowInShop = hud.screen === 'shop' || (hud.screen === 'title' && hud.lobbyTab === 'shop');
+    const wasInShop = prevScr === 'shop' || (prevScr === 'title' && prevTab === 'shop');
+
+    if (nowInShop && !wasInShop) {
+      const jump = pendingShopJumpRef.current;
+      pendingShopJumpRef.current = null;
+      if (jump) {
+        setShopTab(jump.tab);
+      }
+      setPreviewOp(jump?.op ?? engine.progression.selectedOperator);
       setPreviewWeapon(engine.progression.selectedPrimary);
-      setPreviewSkin(engine.progression.selectedFinish);
+      setPreviewSkin(jump?.skin ?? engine.progression.selectedFinish);
       setShopMsg(null);
-    } else if (prev === 'shop' && hud.screen !== 'shop') {
+    } else if (wasInShop && !nowInShop) {
       engine.clearShowcasePreview();
     }
-  }, [hud.screen, engine]);
+  }, [hud.screen, hud.lobbyTab, engine]);
 
-  // Keep live 3D showcase synchronized with the currently previewed Shop item
   useEffect(() => {
-    if (hud.screen !== 'shop') return;
+    const inShop = hud.screen === 'shop' || (hud.screen === 'title' && hud.lobbyTab === 'shop');
+    if (!inShop) return;
     const focus: 'operator' | 'skin' = shopTab === 'operators' ? 'operator' : 'skin';
     engine.setShowcasePreview(previewOp, previewWeapon, previewSkin, focus);
-  }, [hud.screen, shopTab, previewOp, previewWeapon, previewSkin, engine]);
+  }, [hud.screen, hud.lobbyTab, shopTab, previewOp, previewWeapon, previewSkin, engine]);
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     dragRotateRef.current = { active: true, x: e.clientX };
@@ -122,7 +172,7 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
           <span className="text-[#e52d3c]">: ZERO</span>
         </div>
         <div className="w-64 h-1.5 bg-white/15 mt-6 overflow-hidden">
-          <div className="h-full bg-[#22d3ee]" style={{ width: `${Math.round(hud.progress * 100)}%` }} />
+          <div className="h-full bg-[#f59e0b]" style={{ width: `${Math.round(hud.progress * 100)}%` }} />
         </div>
         <div className="text-xs font-mono-tab text-[#93a3b5] mt-3">{hud.loadLabel}</div>
       </div>
@@ -139,62 +189,126 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
     );
   }
 
-  // TITLE SCREEN — 5-Operator Tactical Squad Lobby with local profile, online squad rooms, shop, mode & play wiring
+  // BATTLE ROYALE MAIN LOBBY (3D Military Hangar Centerpiece + All Interactive Panels)
   if (hud.screen === 'title') {
-    const playerName = settings.playerName || 'Player1';
-    const xpPerLevel = 500;
-    const xpPct = Math.min(100, Math.round(((prog.xp % xpPerLevel) / xpPerLevel) * 100));
-    const displayCoins = prog.coins.toLocaleString();
+    const playerName = settings.playerName || 'OPERATOR';
+    const curLevelBase = xpForLevel(prog.level);
+    const nextLevelXp = xpForLevel(prog.level + 1);
+    const levelSpan = Math.max(100, nextLevelXp - curLevelBase);
+    const xpPct = Math.min(100, Math.max(4, Math.round(((prog.xp - curLevelBase) / levelSpan) * 100)));
     const activeOp = OPERATORS[prog.selectedOperator] || OPERATORS.vex;
+    const activeMap = BR_MAPS[hud.selectedMap] || BR_MAPS.iron_bastion;
+    const queueMode = hud.queueMode || 'squad';
+    const maxSquadMates = queueMode === 'solo' ? 0 : queueMode === 'duo' ? 1 : 3;
+    const visibleSquad = (hud.squadSlots || []).slice(0, maxSquadMates);
+    const unclaimedMissions = (prog.missions || []).filter((m) => !m.claimed && m.progress >= m.target).length;
+    const tiers: SkinTier[] = ['common', 'rare', 'epic', 'legendary', 'mythic'];
+    const allWeaponIds: WeaponId[] = ['vx9', 'breaker12', 'sparrow', 'longbow', 'skylance'];
 
-    const handleShareGame = async () => {
-      const shareUrl = window.location.origin;
-      const shareText = isRtl
-        ? 'جرّب لعبة ASHFALL: ZERO — شوتر تكتيكي ثلاثي الأبعاد مع لعب جماعي أونلاين!'
-        : 'Play ASHFALL: ZERO — 3D Tactical Desert FPS with 4v4 Online Multiplayer!';
-      try {
-        if (navigator.share) {
-          await navigator.share({ title: 'ASHFALL: ZERO', text: shareText, url: shareUrl });
-        } else {
-          await navigator.clipboard?.writeText(shareUrl);
-        }
-      } catch {
-        await navigator.clipboard?.writeText(shareUrl).catch(() => {});
-      }
-      setSharedLink(true);
-      window.setTimeout(() => setSharedLink(false), 1800);
+    const navTabs: { id: LobbyTabId; label: string; icon: React.ReactNode; badge?: number }[] = [
+      { id: 'lobby', label: t.lobby, icon: <Target size={14} /> },
+      { id: 'inventory', label: t.inventory, icon: <Package size={14} /> },
+      { id: 'shop', label: t.shop, icon: <ShoppingBag size={14} /> },
+      { id: 'missions', label: t.missions, icon: <Award size={14} />, badge: unclaimedMissions },
+      { id: 'profile', label: t.profile, icon: <User size={14} /> },
+    ];
+
+    const handleRedeem = () => {
+      const res = engine.redeemCode(redeemInput);
+      setShopMsg({ ok: res.ok, text: res.message });
+      if (res.ok) setRedeemInput('');
     };
 
-    const activeRoom = hud.onlineRoom;
-    const squadMates = activeRoom
-      ? activeRoom.players.filter((p) => p.id !== hud.localPlayerId).slice(0, 4)
-      : [];
-    const isRoomHost = Boolean(activeRoom && activeRoom.hostId === hud.localPlayerId);
-    const blueCount = activeRoom ? activeRoom.players.filter((p) => p.team === 'blue').length : 0;
-    const redCount = activeRoom ? activeRoom.players.filter((p) => p.team === 'red').length : 0;
-    const canStartRoom =
-      isRoomHost &&
-      blueCount >= (activeRoom?.minPerTeam || 1) &&
-      redCount >= (activeRoom?.minPerTeam || 1);
-
-    const handleCopyRoomCode = async () => {
-      if (!activeRoom) return;
-      const url = `${window.location.origin}${window.location.pathname}?room=${activeRoom.code}`;
-      try {
-        await navigator.clipboard?.writeText(url);
-      } catch {
-        // ignore
+    const handleShopBuyOrEquipOp = (id: OperatorId) => {
+      const res = engine.buyOrEquipOperator(id);
+      if (!res.ok && res.reason) setShopMsg({ ok: false, text: res.reason });
+      else {
+        setPreviewOp(id);
+        setShopMsg({ ok: true, text: isRtl ? `تم تجهيز ${OPERATORS[id].name}` : `${OPERATORS[id].name} equipped` });
       }
-      setCopiedRoomCode(true);
-      window.setTimeout(() => setCopiedRoomCode(false), 1600);
     };
+
+    const handleShopBuyOrEquipSkin = (id: WeaponFinishId) => {
+      const res = engine.buyOrEquipSkin(id);
+      if (!res.ok && res.reason) setShopMsg({ ok: false, text: res.reason });
+      else {
+        setPreviewSkin(id);
+        setShopMsg({ ok: true, text: isRtl ? `تم تجهيز ${WEAPON_FINISHES[id].name}` : `${WEAPON_FINISHES[id].name} equipped` });
+      }
+    };
+
+    // Matchmaking Loading Transition Screen
+    if (hud.matchmakingPhase === 'loading') {
+      const pct = Math.round(hud.deployProgress * 100);
+      return (
+        <div
+          dir={isRtl ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-50 bg-[#0b0f14] flex flex-col justify-between p-6 sm:p-10 select-none overflow-hidden"
+        >
+          <img
+            src={MAP_IMAGES[activeMap.id]}
+            alt={isRtl ? activeMap.nameAr : activeMap.nameEn}
+            className="absolute inset-0 w-full h-full object-cover opacity-55"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(11,15,20,0.85) 0%, rgba(11,15,20,0.28) 45%, rgba(11,15,20,0.95) 100%)',
+            }}
+          />
+          <div className="relative z-10 flex items-center justify-between">
+            <div>
+              <div className="text-xs font-mono-tab text-[#f59e0b] font-bold tracking-wider">
+                {t[queueMode]} · {activeMap.sizeLabel} · {visibleSquad.length + 1}/4
+              </div>
+              <h1 className="font-display font-extrabold text-4xl sm:text-5xl text-[#eef4f8] mt-1">
+                {isRtl ? activeMap.nameAr : activeMap.nameEn}
+              </h1>
+              <p className="text-xs sm:text-sm text-[#cbd5e1] mt-1">
+                {isRtl ? activeMap.regionAr : activeMap.regionEn}
+              </p>
+            </div>
+            <div className="text-end font-mono-tab">
+              <div className="text-xs text-[#93a3b5]">{t.deploying}</div>
+              <div className="text-2xl font-extrabold text-[#eef4f8]">{pct}%</div>
+            </div>
+          </div>
+
+          <div className="relative z-10 space-y-3 max-w-3xl">
+            <p className="text-xs sm:text-sm text-[#e2e8f0] bg-[#0b0f14]/80 border border-white/15 px-3.5 py-2.5 inline-block">
+              {hud.deployTip}
+            </p>
+            <div className="w-full h-2 bg-white/15 overflow-hidden">
+              <div
+                className="h-full bg-[#f59e0b] transition-all duration-100"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const selShopOp = OPERATORS[previewOp] || OPERATORS.vex;
+    const selShopOpOwned = prog.ownedOperators.includes(previewOp);
+    const selShopOpEquipped = prog.selectedOperator === previewOp;
+    const selShopSkin = WEAPON_FINISHES[previewSkin] || WEAPON_FINISHES.standard;
+    const selShopSkinOwned = prog.ownedSkins.includes(previewSkin);
+    const selShopSkinEquipped = prog.selectedFinish === previewSkin;
+    const selShopWep = WEAPONS[previewWeapon] || WEAPONS.vx9;
+    const selShopWepUnlocked = prog.level >= selShopWep.unlockLevel;
+    const selShopWepEquipped = prog.selectedPrimary === previewWeapon;
+    const stats = prog.stats || DEFAULT_STATS;
+    const kdRatio = stats.deaths > 0 ? (stats.kills / stats.deaths).toFixed(2) : stats.kills.toFixed(2);
+    const hsRate = stats.kills > 0 ? Math.round((stats.headshots / stats.kills) * 100) : 0;
 
     return (
       <div
         dir={isRtl ? 'rtl' : 'ltr'}
         className="fixed inset-0 z-30 bg-transparent overflow-hidden select-none flex flex-col justify-between pointer-events-none"
       >
-        {/* Interactive transparent backdrop so player can drag-rotate the live 3D operator */}
+        {/* Drag-to-rotate 3D Hangar Stage Layer */}
         <div
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
@@ -203,445 +317,1461 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
           className="absolute inset-0 z-10 pointer-events-auto cursor-grab active:cursor-grabbing touch-none"
         />
 
-        {/* Subtle edge-only vignette scrims keeping the center live 3D desert stage crisp */}
+        {/* Subtle Top/Bottom Cinematic Scrims keeping center 3D character razor clear */}
         <div
           className="absolute inset-0 pointer-events-none z-10"
           style={{
             background:
-              'linear-gradient(180deg, rgba(16,19,24,0.74) 0%, rgba(16,19,24,0) 19%, rgba(16,19,24,0) 76%, rgba(12,15,19,0.88) 100%)',
-          }}
-        />
-        <div
-          className="absolute inset-0 pointer-events-none z-10"
-          style={{
-            background: isRtl
-              ? 'linear-gradient(270deg, rgba(14,17,21,0.44) 0%, rgba(14,17,21,0) 24%, rgba(14,17,21,0) 74%, rgba(14,17,21,0.52) 100%)'
-              : 'linear-gradient(90deg, rgba(14,17,21,0.44) 0%, rgba(14,17,21,0) 24%, rgba(14,17,21,0) 74%, rgba(14,17,21,0.52) 100%)',
+              'linear-gradient(180deg, rgba(10,14,19,0.82) 0%, rgba(10,14,19,0) 18%, rgba(10,14,19,0) 76%, rgba(10,14,19,0.88) 100%)',
           }}
         />
 
-        {/* TOP BAR — Local Player Profile/Level on start side, Live Room Bar center, Coins & Quick Actions on end side */}
-        <header className="relative z-20 pointer-events-auto flex items-center justify-between gap-2 px-2.5 sm:px-5 pt-2 pb-1.5">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        {/* TOP BAR — Brand/Profile, Navigation Tabs, Mock Currency & Settings */}
+        <header className="relative z-20 pointer-events-auto bg-[#0c1117]/82 border-b border-white/10 px-3 sm:px-6 py-2 flex items-center justify-between gap-2">
+          {/* Player Identity & Level */}
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
-              onClick={() => engine.setScreen('settings')}
-              className="w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-[2px] border border-white/30 bg-[#2a313a] overflow-hidden cursor-pointer hover:border-white/60 transition flex items-center justify-center"
-              aria-label={isRtl ? 'ملف اللاعب' : 'Player profile'}
+              onClick={() => engine.setLobbyTab('profile')}
+              className="flex items-center gap-2.5 text-start cursor-pointer group"
             >
-              <span className="font-display font-extrabold text-base sm:text-lg text-[#f5c542]">
+              <div className="w-9 h-9 bg-[#1b232e] border border-[#f59e0b]/60 flex items-center justify-center font-display font-extrabold text-base text-[#f59e0b] shrink-0 group-hover:border-[#f59e0b] transition">
                 {playerName.slice(0, 1).toUpperCase()}
-              </span>
-            </button>
-
-            <div className="flex flex-col min-w-0 leading-tight">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => engine.setScreen('settings')}
-                  className="text-xs sm:text-sm font-bold text-[#eef4f8] truncate max-w-[130px] sm:max-w-[200px] hover:text-white cursor-pointer text-start"
-                >
-                  {playerName}
-                </button>
               </div>
-
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-white/50 text-[9px] sm:text-[10px] font-mono-tab font-bold text-white flex items-center justify-center shrink-0">
-                  {prog.level}
-                </span>
-                <div className="w-20 sm:w-28 h-[3px] bg-white/20 overflow-hidden">
-                  <div className="h-full bg-[#eef4f8]" style={{ width: `${xpPct}%` }} />
+              <div className="hidden sm:flex flex-col min-w-0 leading-tight">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-[#eef4f8] truncate max-w-[120px]">{playerName}</span>
+                  <span className="text-[10px] font-mono-tab font-bold text-[#f59e0b]">LV.{prog.level}</span>
                 </div>
-                <span className="hidden md:inline text-[10px] font-mono-tab text-white/60 whitespace-nowrap">
-                  {activeOp.name}
-                </span>
+                <div className="w-24 h-1 bg-white/15 mt-1 overflow-hidden">
+                  <div className="h-full bg-[#f59e0b]" style={{ width: `${xpPct}%` }} />
+                </div>
               </div>
-            </div>
+            </button>
           </div>
 
-          {activeRoom && (
-            <div className="hidden md:flex items-center gap-1.5 bg-[#12171e]/88 border border-[#22d3ee]/45 px-2.5 py-1 text-[11px] shrink-0">
-              <span className="w-2 h-2 rounded-full bg-[#4ade80]" />
-              <span dir="ltr" className="font-mono-tab font-extrabold text-[#22d3ee] tracking-wider">
-                {activeRoom.code}
-              </span>
-              <span className="text-white/55 font-mono-tab">
-                {activeRoom.players.length}/{activeRoom.maxPerTeam * 2}
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleCopyRoomCode()}
-                className="px-1.5 py-0.5 bg-white/10 hover:bg-white/20 text-[#eef4f8] flex items-center gap-1 text-[10px] font-bold cursor-pointer"
-                title={isRtl ? 'نسخ رابط الدعوة' : 'Copy invite link'}
-              >
-                {copiedRoomCode ? <Check size={10} className="text-[#4ade80]" /> : <Copy size={10} />}
-                <span>{copiedRoomCode ? (isRtl ? 'تم' : 'OK') : isRtl ? 'نسخ' : 'COPY'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => engine.setScreen('online_lobby')}
-                className="px-1.5 py-0.5 bg-white/10 hover:bg-white/20 text-[#eef4f8] text-[10px] font-bold cursor-pointer"
-              >
-                {isRtl ? 'الفرق' : 'TEAMS'}
-              </button>
-              {isRoomHost && (
+          {/* Primary Single-Row Navigation Tabs */}
+          <nav className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar">
+            {navTabs.map((tab) => {
+              const active = hud.lobbyTab === tab.id;
+              return (
                 <button
+                  key={tab.id}
                   type="button"
-                  disabled={!canStartRoom}
-                  onClick={() => engine.startOnlineMatch()}
-                  className="px-2 py-0.5 bg-[#529e3b] hover:bg-[#5eb344] disabled:opacity-40 text-white text-[10px] font-extrabold cursor-pointer"
+                  onClick={() => engine.setLobbyTab(tab.id)}
+                  className={`relative px-2.5 sm:px-3.5 py-1.5 flex items-center gap-1.5 text-xs sm:text-sm font-display font-bold tracking-wider transition cursor-pointer whitespace-nowrap border-b-2 ${
+                    active
+                      ? 'text-[#eef4f8] border-[#f59e0b] bg-white/[0.06]'
+                      : 'text-[#93a3b5] border-transparent hover:text-[#eef4f8] hover:bg-white/[0.03]'
+                  }`}
                 >
-                  {isRtl ? 'ابدأ' : 'START'}
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                  {tab.badge && tab.badge > 0 ? (
+                    <span className="w-4 h-4 bg-[#f59e0b] text-[#0b0f14] text-[10px] font-mono-tab font-extrabold flex items-center justify-center">
+                      {tab.badge}
+                    </span>
+                  ) : null}
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => engine.leaveOnlineRoom()}
-                className="px-1.5 py-0.5 bg-[#e52d3c]/25 hover:bg-[#e52d3c]/45 text-[#ff9ca4] text-[10px] font-bold cursor-pointer"
-              >
-                {isRtl ? 'خروج' : 'LEAVE'}
-              </button>
-            </div>
-          )}
+              );
+            })}
+          </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {/* Currency, Quick EN/AR Toggle, Audio & Settings */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => engine.setScreen('online_lobby')}
-              className="sm:hidden relative h-8 px-2 bg-[#161a20]/80 border border-white/20 text-[#eef4f8] flex items-center gap-1 text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0"
-              aria-label={isRtl ? 'غرف الفريق' : 'Squad rooms'}
-            >
-              <Users size={13} className="text-[#e2e8f0]" />
-              {squadMates.length > 0 && (
-                <span className="min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#22c55e] text-[#052e16] text-[9px] font-extrabold flex items-center justify-center">
-                  {squadMates.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => engine.setScreen('shop')}
+              onClick={() => engine.setLobbyTab('shop')}
               dir="ltr"
-              className="h-8 px-2.5 sm:px-3 bg-[#161a20]/70 hover:bg-[#1f252d]/90 border border-white/15 flex items-center gap-1.5 text-xs sm:text-sm font-mono-tab font-bold text-[#eef4f8] cursor-pointer whitespace-nowrap shrink-0 transition"
-              aria-label={t.shop}
+              className="h-8 px-2.5 bg-[#151c25] hover:bg-[#1d2633] border border-white/15 flex items-center gap-1.5 text-xs font-mono-tab font-bold text-[#eef4f8] cursor-pointer transition"
+              title={t.mockCurrencyNote}
             >
-              <Coins size={14} className="text-[#f5c542]" />
-              <span>{displayCoins}</span>
-              <Plus size={12} className="text-white/60" />
+              <Coins size={13} className="text-[#f59e0b]" />
+              <span>{prog.coins.toLocaleString()}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => void handleShareGame()}
-              className="h-8 w-8 bg-[#161a20]/70 hover:bg-[#1f252d]/90 border border-white/15 text-[#eef4f8] flex items-center justify-center cursor-pointer shrink-0 transition"
-              aria-label={isRtl ? 'مشاركة اللعبة' : 'Share game'}
+              onClick={() => engine.updateSettings({ language: isRtl ? 'en' : 'ar' })}
+              className="h-8 px-2 bg-[#151c25] hover:bg-[#1d2633] border border-white/15 text-[11px] font-mono-tab font-bold text-[#eef4f8] flex items-center gap-1 cursor-pointer transition"
+              aria-label={t.language}
             >
-              {sharedLink ? <Check size={14} className="text-[#4ade80]" /> : <Share2 size={14} />}
+              <Globe size={12} className="text-[#22d3ee]" />
+              <span>{isRtl ? 'EN' : 'AR'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => engine.updateSettings({ muted: !settings.muted })}
+              className="h-8 w-8 bg-[#151c25] hover:bg-[#1d2633] border border-white/15 text-[#eef4f8] hidden sm:flex items-center justify-center cursor-pointer transition"
+              aria-label={t.audio}
+            >
+              {settings.muted ? <VolumeX size={14} className="text-[#e52d3c]" /> : <Volume2 size={14} />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRigDebugOpen((v) => !v)}
+              className={`h-8 px-2 border text-[11px] font-mono-tab font-bold flex items-center gap-1 cursor-pointer transition ${
+                rigDebugOpen
+                  ? 'bg-[#22d3ee]/20 border-[#22d3ee] text-[#22d3ee]'
+                  : 'bg-[#151c25] hover:bg-[#1d2633] border-white/15 text-[#cbd5e1]'
+              }`}
+              title="Rig, Stance & Weapon Socket Inspector"
+            >
+              <SlidersHorizontal size={12} />
+              <span className="hidden md:inline">RIG</span>
             </button>
 
             <button
               type="button"
               onClick={() => engine.setScreen('settings')}
-              className="h-8 w-8 bg-[#161a20]/70 hover:bg-[#1f252d]/90 border border-white/15 text-[#eef4f8] flex items-center justify-center cursor-pointer shrink-0 transition"
-              aria-label={t.sensitivity}
+              className="h-8 w-8 bg-[#151c25] hover:bg-[#1d2633] border border-white/15 text-[#eef4f8] flex items-center justify-center cursor-pointer transition"
+              aria-label={t.settings}
             >
               <Settings size={14} />
             </button>
           </div>
         </header>
 
-        {/* MIDDLE 3-COLUMN ARENA — Friends Panel | Live 3D Operator & Squad Center | Action Banners & PLAY */}
-        <main className="relative z-20 pointer-events-none flex-1 min-h-0 flex items-stretch justify-between px-2.5 sm:px-5 py-1.5 sm:py-2.5 gap-2">
-          {/* LEFT: Squad Room Sidebar (direct room-code multiplayer without any account linking) */}
-          <aside className="pointer-events-auto hidden sm:flex flex-col w-[166px] md:w-[205px] lg:w-[235px] max-h-[420px] self-center bg-[#14181d]/82 border border-white/15 shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-2.5 py-2 border-b border-white/15 bg-black/25">
-              <div className="flex items-center gap-1.5 text-[11px] md:text-xs font-bold text-[#eef4f8]">
-                <Users size={13} className="text-white/80" />
-                <span>{isRtl ? 'الفريق' : 'Squad'}</span>
-              </div>
-              <span className="text-[10px] font-mono-tab text-white/50">
-                {squadMates.length}
-              </span>
-            </div>
+        {/* MAIN STAGE & ACTIVE LOBBY TAB CONTENT */}
+        <main className="relative z-20 pointer-events-none flex-1 min-h-0 flex items-stretch justify-between px-3 sm:px-6 py-2.5 sm:py-4 gap-3">
+          {/* TAB 1: LOBBY (Team 4-Slots Left, Clear Hangar Character Center, Mode/Map/START Right) */}
+          {hud.lobbyTab === 'lobby' && (
+            <>
+              {/* LEFT: 4-Slot Team Panel with Invite Buttons */}
+              <aside className="pointer-events-auto self-end w-[210px] sm:w-[248px] bg-[#0e141c]/88 border border-white/15 shadow-2xl p-2.5 sm:p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-display font-bold tracking-wider text-[#eef4f8]">
+                    <Users size={13} className="text-[#f59e0b]" />
+                    <span>{isRtl ? 'الفريق' : 'SQUAD'}</span>
+                  </div>
+                  <span className="text-[10px] font-mono-tab text-[#93a3b5]">
+                    {visibleSquad.length + 1} / {queueMode === 'solo' ? 1 : queueMode === 'duo' ? 2 : 4}
+                  </span>
+                </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-white/10">
-              {squadMates.length > 0 ? (
-                squadMates.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => engine.setScreen('online_lobby')}
-                    className="w-full px-2.5 py-2 flex items-center justify-between gap-2 hover:bg-white/10 transition cursor-pointer text-start"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-7 h-7 shrink-0 rounded-[2px] bg-[#262d36] border border-white/20 flex items-center justify-center font-display font-bold text-xs text-[#f5c542]">
-                        {m.name.slice(0, 1).toUpperCase()}
-                      </div>
-                      <div className="min-w-0 leading-tight">
-                        <div className="text-[11px] font-bold text-[#eef4f8] truncate">{m.name}</div>
-                        <div className="text-[9px] font-mono-tab text-white/50 truncate">
-                          {m.team === 'blue' ? (isRtl ? 'الفريق الأزرق' : 'Blue Team') : isRtl ? 'الفريق الأحمر' : 'Red Team'}
-                        </div>
+                <div className="space-y-1.5">
+                  {/* Slot 1: Local Player */}
+                  <div className="px-2 py-1.5 bg-[#16202b] border border-[#f59e0b]/45 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#eef4f8] truncate">{playerName}</div>
+                      <div className="text-[10px] font-mono-tab text-[#93a3b5] truncate">
+                        {activeOp.name} · {WEAPONS[prog.selectedPrimary].name}
                       </div>
                     </div>
-                    <span className="w-2 h-2 rounded-full bg-[#4ade80] shrink-0" />
-                  </button>
-                ))
-              ) : (
-                <div className="px-3 py-4 flex flex-col items-center justify-center text-center gap-2">
-                  <UserPlus size={20} className="text-white/35" />
-                  <p className="text-[10px] md:text-[11px] leading-snug text-white/65">
-                    {isRtl
-                      ? 'أنشئ غرفة أو ادخل بكود الغرفة للعب أونلاين مباشرة بدون حساب'
-                      : 'Create or join a room code to squad up online without an account'}
-                  </p>
+                    <span className="text-[10px] font-mono-tab font-bold text-[#4ade80] shrink-0">
+                      {isRtl ? 'جاهز' : 'READY'}
+                    </span>
+                  </div>
+
+                  {/* Slots 2, 3, 4: Invitable Mock Squad Slots */}
+                  {[0, 1, 2].map((slotIdx) => {
+                    const mate = visibleSquad[slotIdx];
+                    const slotLocked = slotIdx >= maxSquadMates;
+                    if (mate) {
+                      const mateOp = OPERATORS[mate.operator] || OPERATORS.vex;
+                      return (
+                        <div
+                          key={mate.id}
+                          className="px-2 py-1.5 bg-[#121922] border border-white/15 flex items-center justify-between gap-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => engine.toggleSquadMemberReady(mate.id)}
+                            className="min-w-0 flex-1 text-start cursor-pointer"
+                            title={isRtl ? 'تبديل الجاهزية' : 'Toggle ready state'}
+                          >
+                            <div className="text-xs font-bold text-[#eef4f8] truncate">{mate.callsign}</div>
+                            <div className="text-[10px] font-mono-tab text-[#93a3b5] truncate">
+                              {mateOp.name} ·{' '}
+                              <span className={mate.ready ? 'text-[#4ade80]' : 'text-[#f59e0b]'}>
+                                {mate.ready ? (isRtl ? 'جاهز' : 'READY') : isRtl ? 'انتظار' : 'WAIT'}
+                              </span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => engine.removeSquadMember(mate.id)}
+                            className="p-1 text-white/50 hover:text-[#e52d3c] cursor-pointer shrink-0"
+                            aria-label={isRtl ? 'إزالة' : 'Remove'}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <button
+                        key={`empty-${slotIdx}`}
+                        type="button"
+                        onClick={() => setInviteModalOpen(true)}
+                        className={`w-full px-2 py-1.5 border border-dashed flex items-center justify-between gap-2 text-xs font-bold cursor-pointer transition ${
+                          slotLocked
+                            ? 'border-white/10 bg-white/[0.02] text-white/40 hover:border-white/30 hover:text-white/75'
+                            : 'border-white/25 bg-white/[0.04] hover:bg-white/[0.1] hover:border-[#f59e0b]/70 text-[#cbd5e1]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <UserPlus size={12} className="text-[#f59e0b]" />
+                          <span>{t.invite}</span>
+                        </span>
+                        <span className="text-[10px] font-mono-tab text-white/45">
+                          {isRtl ? `خانة ${slotIdx + 2}` : `SLOT ${slotIdx + 2}`}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
-            </div>
 
-            <button
-              type="button"
-              onClick={() => engine.setScreen('online_lobby')}
-              className="w-full px-2.5 py-2 bg-white/[0.08] hover:bg-white/[0.15] border-t border-white/15 flex items-center justify-center gap-1.5 text-[11px] font-bold text-[#eef4f8] cursor-pointer transition whitespace-nowrap shrink-0"
-            >
-              <UserPlus size={12} />
-              <span>{isRtl ? 'غرف الأونلاين' : 'Squad Rooms'}</span>
-            </button>
-          </aside>
-
-          {/* CENTER: Uncluttered viewport revealing the live animated 3D operator & squadmates */}
-          <div className="flex-1 min-w-0 pointer-events-none flex flex-col justify-between items-center py-1">
-            {activeRoom && (
-              <div className="md:hidden pointer-events-auto flex items-center gap-1.5 bg-[#12171e]/90 border border-[#22d3ee]/45 px-2 py-1 text-[10px]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#4ade80]" />
-                <span dir="ltr" className="font-mono-tab font-extrabold text-[#22d3ee]">
-                  {activeRoom.code}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => engine.setScreen('online_lobby')}
-                  className="px-1.5 py-0.5 bg-white/10 text-white font-bold cursor-pointer"
-                >
-                  {isRtl ? 'الفرق' : 'TEAMS'}
-                </button>
-                {isRoomHost && canStartRoom && (
+                <div className="text-[10px] text-[#93a3b5] leading-tight pt-0.5 flex items-center justify-between gap-1">
+                  <span>{t.mockSquadNote}</span>
                   <button
                     type="button"
-                    onClick={() => engine.startOnlineMatch()}
-                    className="px-1.5 py-0.5 bg-[#529e3b] text-white font-extrabold cursor-pointer"
+                    onClick={() => engine.setScreen('online_lobby')}
+                    className="text-[#22d3ee] hover:underline font-mono-tab cursor-pointer shrink-0"
                   >
-                    {isRtl ? 'ابدأ' : 'START'}
+                    4v4
+                  </button>
+                </div>
+              </aside>
+
+              {/* CENTER: Drag Hint & Rotate Reset */}
+              <div className="flex-1 min-w-0 flex flex-col items-center justify-end pb-1 pointer-events-none">
+                <button
+                  type="button"
+                  onClick={() => engine.clearShowcasePreview()}
+                  className="pointer-events-auto bg-[#0e141c]/70 hover:bg-[#18212d] border border-white/15 px-3 py-1 text-[10px] font-mono-tab text-white/70 flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <RotateCcw size={11} />
+                  <span>{isRtl ? 'اسحب لتدوير الشخصية' : 'DRAG TO ROTATE'}</span>
+                </button>
+              </div>
+
+              {/* RIGHT: Mode Selector (Solo/Duo/Squad), Map Selector, Large START Button */}
+              <aside className="pointer-events-auto self-end w-[210px] sm:w-[270px] space-y-2">
+                {/* Quick Operator & Weapon Summary Card */}
+                <button
+                  type="button"
+                  onClick={() => engine.setLobbyTab('inventory')}
+                  className="w-full bg-[#0e141c]/88 hover:bg-[#151e29] border border-white/15 px-3 py-2 flex items-center justify-between gap-2 text-start cursor-pointer transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-mono-tab text-[#93a3b5]">{t.inventory}</div>
+                    <div className="font-display font-bold text-sm text-[#eef4f8] truncate">
+                      {activeOp.name} · {WEAPONS[prog.selectedPrimary].name}
+                    </div>
+                  </div>
+                  <Package size={15} className="text-[#22d3ee] shrink-0" />
+                </button>
+
+                {/* Queue Mode Selector: SOLO / DUO / SQUAD */}
+                <div className="bg-[#0e141c]/90 border border-white/15 p-1.5 grid grid-cols-3 gap-1">
+                  {(['solo', 'duo', 'squad'] as LobbyQueueMode[]).map((qm) => {
+                    const active = queueMode === qm;
+                    return (
+                      <button
+                        key={qm}
+                        type="button"
+                        onClick={() => engine.setQueueMode(qm)}
+                        className={`py-1.5 text-xs font-display font-extrabold tracking-wider cursor-pointer transition ${
+                          active
+                            ? 'bg-[#f59e0b] text-[#0b0f14]'
+                            : 'bg-white/[0.04] text-[#cbd5e1] hover:bg-white/[0.1]'
+                        }`}
+                      >
+                        {t[qm]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Map Card -> opens Map Picker */}
+                <button
+                  type="button"
+                  onClick={() => setMapModalOpen(true)}
+                  className="group relative w-full h-[64px] sm:h-[74px] border border-white/20 hover:border-[#f59e0b]/80 overflow-hidden bg-[#111720] cursor-pointer text-start transition"
+                >
+                  <img
+                    src={MAP_IMAGES[activeMap.id]}
+                    alt={isRtl ? activeMap.nameAr : activeMap.nameEn}
+                    className="w-full h-full object-cover opacity-75 group-hover:scale-[1.03] transition duration-300"
+                  />
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      background: isRtl
+                        ? 'linear-gradient(270deg, rgba(11,15,20,0.92) 0%, rgba(11,15,20,0.45) 65%, rgba(11,15,20,0.18) 100%)'
+                        : 'linear-gradient(90deg, rgba(11,15,20,0.92) 0%, rgba(11,15,20,0.45) 65%, rgba(11,15,20,0.18) 100%)',
+                    }}
+                  />
+                  <div className="absolute inset-0 px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-mono-tab text-[#f59e0b] flex items-center gap-1">
+                        <MapPin size={10} />
+                        <span>{activeMap.sizeLabel} · {activeMap.playersLabel}</span>
+                      </div>
+                      <div className="font-display font-extrabold text-base sm:text-lg text-[#eef4f8] leading-tight truncate">
+                        {isRtl ? activeMap.nameAr : activeMap.nameEn}
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-mono-tab text-white/80 bg-black/50 px-2 py-0.5 border border-white/15 shrink-0">
+                      {isRtl ? 'تغيير' : 'MAP'}
+                    </span>
+                  </div>
+                </button>
+
+                {/* Primary START Button / Active Matchmaking Queue Box */}
+                {hud.matchmakingPhase === 'searching' ? (
+                  <div className="bg-[#0e141c]/95 border border-[#f59e0b] p-3 space-y-2 shadow-2xl">
+                    <div className="flex items-center justify-between text-xs font-mono-tab">
+                      <span className="text-[#f59e0b] font-bold flex items-center gap-1.5">
+                        <Clock size={13} />
+                        {t.matching}
+                      </span>
+                      <span className="text-[#eef4f8] font-extrabold text-sm">
+                        {formatClock(hud.matchmakingElapsed)}
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono-tab text-[#93a3b5] truncate">
+                      {t[queueMode]} · {isRtl ? activeMap.nameAr : activeMap.nameEn} (SIM)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => engine.cancelMatchmaking()}
+                        className="gd-btn gd-btn-primary py-2 text-xs"
+                      >
+                        {t.cancelMatchmaking}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engine.skipMatchmakingToDeploy()}
+                        className="gd-btn gd-btn-cyan py-2 text-xs"
+                      >
+                        {isRtl ? 'دخول فوري' : 'ENTER NOW'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => engine.startMatchmaking()}
+                    className="w-full h-[50px] sm:h-[58px] bg-[#f59e0b] hover:bg-[#fbbf24] active:scale-[0.99] text-[#0b0f14] font-display font-extrabold text-2xl sm:text-3xl tracking-[0.12em] uppercase shadow-[0_10px_26px_rgba(245,158,11,0.32)] cursor-pointer flex items-center justify-center transition"
+                  >
+                    {t.startMatchmaking}
                   </button>
                 )}
+              </aside>
+            </>
+          )}
+
+          {/* TAB 2: INVENTORY — Immediate Outfit, Weapon, Finish & Glove Live Character Swap */}
+          {hud.lobbyTab === 'inventory' && (
+            <>
+              <div className="pointer-events-auto w-full max-w-[330px] sm:max-w-[400px] max-h-full bg-[#0e141c]/92 border border-white/15 shadow-2xl flex flex-col p-3.5 overflow-hidden">
+                <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
+                  <div className="flex items-center gap-2">
+                    <Package size={17} className="text-[#22d3ee]" />
+                    <h2 className="font-display font-extrabold text-xl text-[#eef4f8] tracking-wide">
+                      {t.inventory}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => engine.setLobbyTab('lobby')}
+                    className="gd-btn gd-btn-secondary px-2.5 py-1 text-[11px]"
+                  >
+                    <ChevronLeft size={13} className={isRtl ? 'rotate-180' : ''} /> {t.back}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1 mb-2.5 shrink-0">
+                  {([
+                    { id: 'outfits', label: isRtl ? 'الأزياء' : 'OUTFITS' },
+                    { id: 'weapons', label: isRtl ? 'الأسلحة' : 'WEAPONS' },
+                    { id: 'finishes', label: isRtl ? 'الطلاء' : 'FINISHES' },
+                    { id: 'gloves', label: isRtl ? 'القفازات' : 'GLOVES' },
+                  ] as const).map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setInvTab(sub.id)}
+                      className={`py-1.5 px-1 text-[10px] font-display font-bold border cursor-pointer transition ${
+                        invTab === sub.id
+                          ? 'border-[#22d3ee] bg-[#22d3ee]/16 text-[#eef4f8]'
+                          : 'border-white/15 bg-white/[0.03] text-[#93a3b5] hover:text-white'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto pe-1 space-y-2">
+                  {invTab === 'outfits' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {(Object.keys(OPERATORS) as OperatorId[]).map((opId) => {
+                        const op = OPERATORS[opId];
+                        const owned = prog.ownedOperators.includes(opId);
+                        const equipped = prog.selectedOperator === opId;
+                        const tier = TIER_META[op.tier];
+                        return (
+                          <button
+                            key={opId}
+                            type="button"
+                            onClick={() => {
+                              if (owned) {
+                                engine.equipOperator(opId);
+                              } else {
+                                pendingShopJumpRef.current = { tab: 'operators', op: opId };
+                                engine.setLobbyTab('shop');
+                              }
+                            }}
+                            className={`p-2.5 text-start border transition cursor-pointer flex flex-col justify-between gap-1.5 ${
+                              equipped
+                                ? 'border-[#f59e0b] bg-[#f59e0b]/12'
+                                : owned
+                                  ? 'border-white/15 bg-white/[0.04] hover:border-white/40'
+                                  : 'border-white/10 bg-white/[0.02] opacity-65 hover:opacity-100'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[9px] font-mono-tab font-bold" style={{ color: tier.color }}>
+                                {isRtl ? tier.labelAr : tier.labelEn}
+                              </span>
+                              {equipped && <Check size={12} className="text-[#f59e0b]" />}
+                              {!owned && <Lock size={11} className="text-white/50" />}
+                            </div>
+                            <div className="font-display font-extrabold text-base text-[#eef4f8] leading-tight">
+                              {op.name}
+                            </div>
+                            <div className="text-[10px] text-[#93a3b5] truncate">
+                              {isRtl ? op.titleAr : op.titleEn}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {invTab === 'weapons' && (
+                    <div className="space-y-2">
+                      {allWeaponIds.map((wid) => {
+                        const w = WEAPONS[wid];
+                        const equipped = prog.selectedPrimary === wid;
+                        return (
+                          <button
+                            key={wid}
+                            type="button"
+                            onClick={() => engine.equipWeapon(wid)}
+                            className={`w-full p-2.5 text-start border transition cursor-pointer flex items-center justify-between gap-2 ${
+                              equipped
+                                ? 'border-[#f59e0b] bg-[#f59e0b]/12'
+                                : 'border-white/15 bg-white/[0.04] hover:border-white/40'
+                            }`}
+                          >
+                            <div>
+                              <div className="font-display font-extrabold text-base text-[#eef4f8]">{w.name}</div>
+                              <div className="text-[10px] font-mono-tab text-[#93a3b5]">
+                                {w.role} · {w.damage} DMG · {w.rpm} RPM
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-mono-tab font-bold text-[#f59e0b]">
+                              {equipped ? t.equipped : t.equip}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {invTab === 'finishes' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {(Object.keys(WEAPON_FINISHES) as WeaponFinishId[]).map((fid) => {
+                        const sk = WEAPON_FINISHES[fid];
+                        const owned = prog.ownedSkins.includes(fid);
+                        const equipped = prog.selectedFinish === fid;
+                        return (
+                          <button
+                            key={fid}
+                            type="button"
+                            onClick={() => {
+                              if (owned) {
+                                engine.equipFinish(fid);
+                              } else {
+                                pendingShopJumpRef.current = { tab: 'skins', skin: fid };
+                                engine.setLobbyTab('shop');
+                              }
+                            }}
+                            className={`p-2 text-start border transition cursor-pointer flex flex-col gap-1.5 ${
+                              equipped
+                                ? 'border-[#22d3ee] bg-[#22d3ee]/14'
+                                : owned
+                                  ? 'border-white/15 bg-white/[0.04] hover:border-white/40'
+                                  : 'border-white/10 bg-white/[0.02] opacity-65 hover:opacity-100'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className="w-4 h-3 border border-white/40"
+                                style={{
+                                  background: `linear-gradient(120deg, #${sk.primary.toString(16).padStart(6, '0')} 50%, #${sk.accent.toString(16).padStart(6, '0')} 50%)`,
+                                }}
+                              />
+                              {equipped ? (
+                                <Check size={11} className="text-[#22d3ee]" />
+                              ) : !owned ? (
+                                <Lock size={11} className="text-white/50" />
+                              ) : null}
+                            </div>
+                            <div className="font-display font-bold text-xs text-[#eef4f8] truncate">{sk.name}</div>
+                            <div className="text-[9px] font-mono-tab text-[#93a3b5] truncate">
+                              {isRtl ? sk.statAr : sk.statEn}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {invTab === 'gloves' && (
+                    <div className="space-y-2">
+                      {(Object.keys(GLOVE_STYLES) as GloveStyleId[]).map((gid) => {
+                        const g = GLOVE_STYLES[gid];
+                        const equipped = prog.selectedGlove === gid;
+                        return (
+                          <button
+                            key={gid}
+                            type="button"
+                            onClick={() => engine.updateCosmetics(prog.selectedPrimary, prog.selectedFinish, gid)}
+                            className={`w-full p-2.5 text-start border transition cursor-pointer flex items-center justify-between gap-2 ${
+                              equipped
+                                ? 'border-[#22d3ee] bg-[#22d3ee]/14'
+                                : 'border-white/15 bg-white/[0.04] hover:border-white/40'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-4 h-4 border border-white/30"
+                                style={{ backgroundColor: `#${g.sleeve.toString(16).padStart(6, '0')}` }}
+                              />
+                              <span className="font-display font-bold text-sm text-[#eef4f8]">{g.name}</span>
+                            </div>
+                            <span className="text-[10px] font-mono-tab text-[#22d3ee]">
+                              {equipped ? t.equipped : t.equip}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
-            <div className="text-[10px] font-mono-tab text-white/55 tracking-wide hidden sm:block">
-              {isRtl ? 'اسحب لتدوير الشخصية' : 'DRAG TO ROTATE'}
+
+              <div className="flex-1 flex flex-col justify-between items-end pointer-events-none">
+                <button
+                  type="button"
+                  onClick={() => engine.clearShowcasePreview()}
+                  className="pointer-events-auto bg-[#0e141c]/80 hover:bg-[#1a222d] border border-white/20 px-3 py-1.5 text-[10px] font-mono-tab text-white/80 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw size={11} />
+                  <span>{isRtl ? 'اسحب للتدوير' : 'DRAG TO ROTATE'}</span>
+                </button>
+                <div className="pointer-events-auto bg-[#0e141c]/90 border border-white/15 px-3.5 py-2.5 text-end space-y-1">
+                  <div className="text-[10px] font-mono-tab text-[#93a3b5]">{activeOp.name}</div>
+                  <div className="font-display font-extrabold text-lg text-[#eef4f8]">
+                    {WEAPONS[prog.selectedPrimary].name}
+                  </div>
+                  <div className="text-[10px] font-mono-tab text-[#22d3ee]">
+                    {WEAPON_FINISHES[prog.selectedFinish].name}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* TAB 3: SHOP — Mock Currency Purchases & Live 3D Pre-Purchase Preview */}
+          {hud.lobbyTab === 'shop' && (
+            <>
+              <div className="pointer-events-auto w-full max-w-[330px] sm:max-w-[420px] max-h-full bg-[#0e141c]/92 border border-white/15 shadow-2xl flex flex-col p-3.5 overflow-hidden">
+                <div className="flex items-center justify-between gap-2 mb-2 shrink-0">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <ShoppingBag size={17} className="text-[#f59e0b]" />
+                      <h2 className="font-display font-extrabold text-xl text-[#eef4f8]">{t.shop}</h2>
+                    </div>
+                    <div className="text-[10px] text-[#93a3b5]">{t.mockCurrencyNote}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => engine.setLobbyTab('lobby')}
+                    className="gd-btn gd-btn-secondary px-2.5 py-1 text-[11px]"
+                  >
+                    <ChevronLeft size={13} className={isRtl ? 'rotate-180' : ''} /> {t.back}
+                  </button>
+                </div>
+
+                {/* Redeem Code */}
+                <div className="bg-[#0b0f14]/85 border border-white/15 p-1.5 mb-2 flex items-center gap-1.5 shrink-0">
+                  <KeyRound size={13} className="text-[#22d3ee] shrink-0 ms-1" />
+                  <input
+                    type="text"
+                    value={redeemInput}
+                    onChange={(e) => setRedeemInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleRedeem()}
+                    placeholder={t.redeemPlaceholder}
+                    className="flex-1 min-w-0 bg-transparent px-1.5 py-1 text-[11px] font-mono-tab text-[#eef4f8] focus:outline-none"
+                  />
+                  <button type="button" onClick={handleRedeem} className="gd-btn gd-btn-cyan px-2.5 py-1 text-[10px]">
+                    {t.redeemBtn}
+                  </button>
+                </div>
+
+                {shopMsg && (
+                  <div
+                    className={`mb-2 px-2.5 py-1.5 text-[11px] font-mono-tab border shrink-0 ${
+                      shopMsg.ok
+                        ? 'border-[#4ade80]/60 bg-[#4ade80]/12 text-[#86efac]'
+                        : 'border-[#e52d3c]/70 bg-[#e52d3c]/15 text-[#ff9ca4]'
+                    }`}
+                  >
+                    {shopMsg.text}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-1.5 mb-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShopTab('operators')}
+                    className={`gd-btn py-1.5 px-2 text-[11px] ${shopTab === 'operators' ? 'gd-btn-primary' : 'gd-btn-secondary'}`}
+                  >
+                    <Users size={12} /> {t.operators}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShopTab('skins')}
+                    className={`gd-btn py-1.5 px-2 text-[11px] ${shopTab === 'skins' ? 'gd-btn-primary' : 'gd-btn-secondary'}`}
+                  >
+                    <Sparkles size={12} /> {t.weaponSkins}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShopTab('weapons')}
+                    className={`gd-btn py-1.5 px-2 text-[11px] ${shopTab === 'weapons' ? 'gd-btn-primary' : 'gd-btn-secondary'}`}
+                  >
+                    <Crosshair size={12} /> {isRtl ? 'الأسلحة' : 'Weapons'}
+                  </button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto pe-1 space-y-2.5">
+                  {shopTab === 'operators' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {(Object.keys(OPERATORS) as OperatorId[]).map((id) => {
+                        const op = OPERATORS[id];
+                        const owned = prog.ownedOperators.includes(id);
+                        const equipped = prog.selectedOperator === id;
+                        const active = previewOp === id;
+                        const tier = TIER_META[op.tier];
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              setPreviewOp(id);
+                              setShopMsg(null);
+                            }}
+                            className={`p-2 text-start flex flex-col justify-between gap-1 border transition cursor-pointer ${
+                              active
+                                ? 'border-[#f59e0b] bg-[#f59e0b]/12'
+                                : equipped
+                                  ? 'border-[#22d3ee]/70 bg-[#22d3ee]/10'
+                                  : 'border-white/15 bg-white/[0.03] hover:border-white/40'
+                            }`}
+                          >
+                            <span className="text-[9px] font-mono-tab font-bold" style={{ color: tier.color }}>
+                              {isRtl ? tier.labelAr : tier.labelEn}
+                            </span>
+                            <div className="font-display font-extrabold text-base text-[#eef4f8] leading-tight">
+                              {op.name}
+                            </div>
+                            <div className="text-[10px] font-mono-tab">
+                              {equipped ? (
+                                <span className="text-[#22d3ee] font-bold">{t.equipped}</span>
+                              ) : owned ? (
+                                <span className="text-[#86efac] font-bold">{isRtl ? 'مملوك' : 'OWNED'}</span>
+                              ) : (
+                                <span className="text-[#f59e0b] font-bold flex items-center gap-1">
+                                  <Coins size={10} /> {op.price.toLocaleString()}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {shopTab === 'skins' &&
+                    tiers.map((tierKey) => {
+                      const items = (Object.keys(WEAPON_FINISHES) as WeaponFinishId[]).filter(
+                        (fid) => WEAPON_FINISHES[fid].tier === tierKey
+                      );
+                      if (items.length === 0) return null;
+                      const meta = TIER_META[tierKey];
+                      return (
+                        <div key={tierKey}>
+                          <div className="text-[10px] font-display font-extrabold tracking-widest mb-1" style={{ color: meta.color }}>
+                            {isRtl ? meta.labelAr : meta.labelEn}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {items.map((fid) => {
+                              const sk = WEAPON_FINISHES[fid];
+                              const owned = prog.ownedSkins.includes(fid);
+                              const equipped = prog.selectedFinish === fid;
+                              const active = previewSkin === fid;
+                              return (
+                                <button
+                                  key={fid}
+                                  type="button"
+                                  onClick={() => {
+                                    setPreviewSkin(fid);
+                                    setShopMsg(null);
+                                  }}
+                                  className={`p-2 text-start border transition cursor-pointer ${
+                                    active
+                                      ? 'border-[#f59e0b] bg-[#f59e0b]/12'
+                                      : equipped
+                                        ? 'border-[#22d3ee]/70 bg-[#22d3ee]/10'
+                                        : 'border-white/15 bg-white/[0.03] hover:border-white/40'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-1.5 mb-1">
+                                    <span
+                                      className="w-4 h-3 border border-white/40 shrink-0"
+                                      style={{
+                                        background: `linear-gradient(120deg, #${sk.primary.toString(16).padStart(6, '0')} 50%, #${sk.accent.toString(16).padStart(6, '0')} 50%)`,
+                                      }}
+                                    />
+                                    <span className="font-display font-bold text-xs text-[#eef4f8] truncate">{sk.name}</span>
+                                  </div>
+                                  <div className="text-[10px] font-mono-tab">
+                                    {equipped ? (
+                                      <span className="text-[#22d3ee] font-bold">{t.equipped}</span>
+                                    ) : owned ? (
+                                      <span className="text-[#86efac] font-bold">{isRtl ? 'مملوك' : 'OWNED'}</span>
+                                    ) : (
+                                      <span className="text-[#f59e0b] font-bold">{sk.price.toLocaleString()}</span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                  {shopTab === 'weapons' && (
+                    <div className="space-y-2">
+                      {allWeaponIds.map((wid) => {
+                        const w = WEAPONS[wid];
+                        const equipped = prog.selectedPrimary === wid;
+                        const active = previewWeapon === wid;
+                        return (
+                          <button
+                            key={wid}
+                            type="button"
+                            onClick={() => {
+                              setPreviewWeapon(wid);
+                              setShopMsg(null);
+                            }}
+                            className={`w-full p-2.5 text-start flex items-center justify-between gap-2 border cursor-pointer ${
+                              active ? 'border-[#f59e0b] bg-[#f59e0b]/12' : 'border-white/15 bg-white/[0.03]'
+                            }`}
+                          >
+                            <div>
+                              <div className="font-display font-extrabold text-base text-[#eef4f8]">{w.name}</div>
+                              <div className="text-[10px] text-[#93a3b5]">{w.damage} DMG · {w.rpm} RPM</div>
+                            </div>
+                            <span className="text-[10px] font-mono-tab text-[#22d3ee]">
+                              {equipped ? t.equipped : isRtl ? 'معاينة' : 'VIEW'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex-1 flex flex-col justify-between items-end pointer-events-none">
+                <button
+                  type="button"
+                  onClick={() => engine.clearShowcasePreview()}
+                  className="pointer-events-auto bg-[#0e141c]/80 hover:bg-[#1a222d] border border-white/20 px-3 py-1.5 text-[10px] font-mono-tab text-white/80 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw size={11} />
+                  <span>{isRtl ? 'اسحب للتدوير' : 'DRAG TO ROTATE'}</span>
+                </button>
+
+                <div className="pointer-events-auto w-full max-w-[300px] bg-[#0e141c]/92 border border-white/20 p-3.5 space-y-2.5">
+                  {shopTab === 'operators' && (
+                    <>
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <div className="font-display font-extrabold text-xl text-[#eef4f8]">{selShopOp.name}</div>
+                          <div className="text-[11px] text-[#93a3b5]">{isRtl ? selShopOp.titleAr : selShopOp.titleEn}</div>
+                        </div>
+                        {!selShopOpOwned && (
+                          <span className="text-[10px] font-mono-tab text-[#f59e0b] flex items-center gap-1">
+                            <Eye size={11} /> {isRtl ? 'معاينة' : 'PREVIEW'}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleShopBuyOrEquipOp(previewOp)}
+                        className={`gd-btn w-full py-2 text-xs ${
+                          selShopOpEquipped ? 'gd-btn-cyan' : selShopOpOwned ? 'gd-btn-secondary' : 'gd-btn-primary'
+                        }`}
+                      >
+                        {selShopOpEquipped
+                          ? t.equipped
+                          : selShopOpOwned
+                            ? t.equip
+                            : `${t.buy} · ${selShopOp.price.toLocaleString()}`}
+                      </button>
+                    </>
+                  )}
+                  {shopTab === 'skins' && (
+                    <>
+                      <div>
+                        <div className="font-display font-extrabold text-lg text-[#eef4f8]">{selShopSkin.name}</div>
+                        <div className="text-[11px] font-mono-tab text-[#93a3b5]">
+                          {isRtl ? selShopSkin.statAr : selShopSkin.statEn}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleShopBuyOrEquipSkin(previewSkin)}
+                        className={`gd-btn w-full py-2 text-xs ${
+                          selShopSkinEquipped ? 'gd-btn-cyan' : selShopSkinOwned ? 'gd-btn-secondary' : 'gd-btn-primary'
+                        }`}
+                      >
+                        {selShopSkinEquipped
+                          ? t.equipped
+                          : selShopSkinOwned
+                            ? t.equip
+                            : `${t.buy} · ${selShopSkin.price.toLocaleString()}`}
+                      </button>
+                    </>
+                  )}
+                  {shopTab === 'weapons' && (
+                    <>
+                      <div>
+                        <div className="font-display font-extrabold text-xl text-[#eef4f8]">{selShopWep.name}</div>
+                        <div className="text-[11px] text-[#93a3b5]">{selShopWep.role}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!selShopWepUnlocked}
+                        onClick={() => engine.equipWeapon(previewWeapon)}
+                        className={`gd-btn w-full py-2 text-xs disabled:opacity-45 ${
+                          selShopWepEquipped ? 'gd-btn-cyan' : 'gd-btn-primary'
+                        }`}
+                      >
+                        {selShopWepEquipped ? t.equipped : selShopWepUnlocked ? t.equip : `${t.locked} LVL ${selShopWep.unlockLevel}`}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* TAB 4: DAILY MISSIONS */}
+          {hud.lobbyTab === 'missions' && (
+            <div className="pointer-events-auto w-full max-w-2xl mx-auto self-center bg-[#0e141c]/94 border border-white/15 shadow-2xl p-4 sm:p-6 max-h-full overflow-y-auto space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#eef4f8] flex items-center gap-2">
+                    <Award size={20} className="text-[#f59e0b]" />
+                    <span>{t.missions}</span>
+                  </h2>
+                  <p className="text-xs text-[#93a3b5]">{t.mockCurrencyNote}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => engine.simulateMissionStep()}
+                    className="gd-btn gd-btn-cyan px-3 py-1.5 text-[11px]"
+                  >
+                    {isRtl ? 'إكمال المهام (تجريبي)' : 'COMPLETE MOCK'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engine.resetDailyMissions()}
+                    className="gd-btn gd-btn-secondary px-3 py-1.5 text-[11px]"
+                  >
+                    <RotateCcw size={12} /> {isRtl ? 'تحديث' : 'REFRESH'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engine.setLobbyTab('lobby')}
+                    className="gd-btn gd-btn-secondary px-3 py-1.5 text-[11px]"
+                  >
+                    {t.back}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {(prog.missions || []).map((m) => {
+                  const pct = Math.min(100, Math.round((m.progress / Math.max(1, m.target)) * 100));
+                  const canClaim = !m.claimed && m.progress >= m.target;
+                  return (
+                    <div
+                      key={m.id}
+                      className="bg-[#131a24] border border-white/15 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display font-bold text-base text-[#eef4f8]">
+                            {isRtl ? m.titleAr : m.titleEn}
+                          </span>
+                          <span className="font-mono-tab text-xs text-[#cbd5e1] shrink-0">
+                            {m.progress} / {m.target}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full bg-[#f59e0b] transition-all"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="text-[11px] font-mono-tab text-[#93a3b5] flex items-center gap-3">
+                          <span className="text-[#f59e0b] flex items-center gap-1">
+                            <Coins size={11} /> +{m.rewardCoins}
+                          </span>
+                          <span className="text-[#22d3ee]">+{m.rewardXp} XP</span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!canClaim}
+                        onClick={() => engine.claimMission(m.id)}
+                        className={`gd-btn px-4 py-2 text-xs shrink-0 ${
+                          m.claimed
+                            ? 'gd-btn-secondary opacity-50'
+                            : canClaim
+                              ? 'bg-[#f59e0b] text-[#0b0f14] font-extrabold'
+                              : 'gd-btn-secondary opacity-60'
+                        }`}
+                      >
+                        {m.claimed ? t.claimed : t.claim}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* RIGHT: Stacked Event/Online, Training, Visit Shop, Mode Card & Emerald PLAY CTA */}
-          <aside className="pointer-events-auto flex flex-col justify-end gap-1.5 sm:gap-2 w-[172px] sm:w-[196px] md:w-[228px] lg:w-[260px] shrink-0 self-end">
-            {/* Banner 1: Tactical Gloves Blue Mist -> 4v4 Online Rooms */}
-            <button
-              type="button"
-              onClick={() => engine.setScreen('online_lobby')}
-              className="group relative h-[52px] sm:h-[62px] lg:h-[86px] w-full overflow-hidden border border-[#4f86c6]/45 hover:border-[#7fb3f0]/80 bg-[#0d1c33] cursor-pointer text-start transition"
-            >
-              <img
-                src={lobbyPassBanner}
-                alt={isRtl ? 'اللعب الجماعي أونلاين' : 'Online 4v4 tactical rooms'}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-left group-hover:scale-[1.03] transition duration-300"
-              />
-              <div
-                className="absolute inset-0"
-                style={{
-                  background: isRtl
-                    ? 'linear-gradient(90deg, rgba(10,24,48,0.88) 0%, rgba(10,24,48,0.35) 58%, rgba(10,24,48,0.12) 100%)'
-                    : 'linear-gradient(270deg, rgba(10,24,48,0.88) 0%, rgba(10,24,48,0.35) 58%, rgba(10,24,48,0.12) 100%)',
-                }}
-              />
-              <div className="absolute inset-0 px-2.5 py-1.5 flex flex-col justify-between items-end">
-                <span className="font-display font-extrabold text-sm sm:text-base lg:text-xl tracking-wide text-white leading-none drop-shadow">
-                  {isRtl ? 'أونلاين 4×4' : '4V4 ONLINE'}
-                </span>
-                <span className="text-[9px] sm:text-[10px] font-bold tracking-wider uppercase text-[#bfdbfe] whitespace-nowrap">
-                  {isRtl ? 'غرف الفريق' : 'SQUAD ROOMS'}
-                </span>
+          {/* TAB 5: PROFILE & STATS */}
+          {hud.lobbyTab === 'profile' && (
+            <div className="pointer-events-auto w-full max-w-3xl mx-auto self-center bg-[#0e141c]/94 border border-white/15 shadow-2xl p-4 sm:p-6 max-h-full overflow-y-auto space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 bg-[#1c2430] border border-[#f59e0b] flex items-center justify-center font-display font-extrabold text-2xl text-[#f59e0b]">
+                    {playerName.slice(0, 1).toUpperCase()}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={14}
+                        value={settings.playerName}
+                        onChange={(e) => engine.updateSettings({ playerName: e.target.value })}
+                        className="bg-[#0b0f14] border border-white/20 px-2.5 py-1 font-display font-extrabold text-lg text-[#eef4f8] w-44 focus:border-[#f59e0b] focus:outline-none"
+                      />
+                      <span className="text-xs font-mono-tab font-bold text-[#f59e0b]">LV.{prog.level}</span>
+                    </div>
+                    <div className="flex items-center gap-2 mt-1.5">
+                      <div className="w-40 h-1.5 bg-white/15 overflow-hidden">
+                        <div className="h-full bg-[#f59e0b]" style={{ width: `${xpPct}%` }} />
+                      </div>
+                      <span className="text-[10px] font-mono-tab text-[#93a3b5]">{prog.xp.toLocaleString()} XP</span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engine.setLobbyTab('lobby')}
+                  className="gd-btn gd-btn-secondary px-3 py-1.5 text-xs"
+                >
+                  <ChevronLeft size={14} className={isRtl ? 'rotate-180' : ''} /> {t.back}
+                </button>
               </div>
-            </button>
 
-            {/* Compact Middle Utility Strip -> Instant Training / Sensitivity */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono-tab">
+                {[
+                  { label: t.matchesLabel, value: String(stats.matches) },
+                  { label: t.winsLabel, value: String(stats.wins) },
+                  { label: t.kdLabel, value: kdRatio },
+                  { label: t.top10Label, value: String(stats.topTen) },
+                  { label: t.headshotLabel, value: `${hsRate}%` },
+                  { label: t.bestScoreLabel, value: stats.bestScore.toLocaleString() },
+                ].map((stat) => (
+                  <div key={stat.label} className="bg-[#131a24] border border-white/12 p-3">
+                    <div className="text-[10px] text-[#93a3b5]">{stat.label}</div>
+                    <div className="text-2xl font-extrabold text-[#eef4f8] mt-1">{stat.value}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="border-t border-white/10 pt-3">
+                <div className="flex items-center gap-2 text-xs font-display font-bold tracking-wider text-[#22d3ee] mb-2">
+                  <Trophy size={13} /> {t.bestRuns}
+                </div>
+                {prog.leaderboard.length === 0 ? (
+                  <div className="text-xs text-[#93a3b5]">{t.noRuns}</div>
+                ) : (
+                  <div className="space-y-1 text-xs font-mono-tab">
+                    {prog.leaderboard.slice(0, 5).map((r, idx) => (
+                      <div key={idx} className="flex items-center justify-between bg-white/[0.03] px-3 py-1.5">
+                        <span>#{idx + 1} · {r.mode.toUpperCase()} · W{r.wave} · {r.kills} K</span>
+                        <span className="text-[#f59e0b] font-bold">{r.score.toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* RIG / STANCE / WEAPON SOCKET DEBUG INSPECTOR */}
+        {rigDebugOpen && (
+          <div
+            dir="ltr"
+            className="fixed top-14 start-3 z-40 w-[300px] sm:w-[328px] max-h-[calc(100vh-5rem)] overflow-y-auto bg-[#0b1017]/95 border border-[#22d3ee]/40 shadow-2xl p-3 space-y-2.5 pointer-events-auto text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+              <div className="font-mono-tab font-bold text-[#22d3ee] tracking-wider">
+                STANCE · WEAPON · IK INSPECTOR
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRigDebugOpen(false);
+                  engine.setShowcaseCameraView('lobby');
+                }}
+                className="p-1 text-white/60 hover:text-white cursor-pointer"
+                aria-label="Close inspector"
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            {/* External GLB Weapon Status */}
+            <div className="bg-[#121923] border border-white/10 p-2 space-y-1 text-[10px] font-mono-tab">
+              <div className="text-[#93a3b5] flex justify-between">
+                <span>CLIP: {hud.hangarStats.activeClip}</span>
+                <span>FOOT Y: {hud.hangarStats.footContactY.toFixed(3)}m</span>
+              </div>
+              <div className="text-[#93a3b5] flex justify-between">
+                <span>SOCKET: {hud.hangarStats.activeSocket}</span>
+                <span>ACTORS: {hud.hangarStats.crewCount}</span>
+              </div>
+              <div className="flex gap-1.5 pt-0.5">
+                {(['assault_rifle', 'sniper_rifle', 'pistol'] as const).map((k) => {
+                  const ok = hud.hangarStats.loadedWeaponGlbs[k];
+                  return (
+                    <span
+                      key={k}
+                      className={`px-1.5 py-0.5 border text-[9px] ${
+                        ok
+                          ? 'border-[#4ade80]/50 text-[#4ade80] bg-[#4ade80]/10'
+                          : 'border-[#f59e0b]/40 text-[#f59e0b] bg-[#f59e0b]/10'
+                      }`}
+                    >
+                      {k.replace('_', ' ')}: {ok ? 'GLB' : 'FALLBACK'}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Camera View Presets */}
+            <div className="space-y-1">
+              <div className="text-[10px] font-mono-tab text-[#93a3b5]">CAMERA VIEW</div>
+              <div className="grid grid-cols-6 gap-1">
+                {(['lobby', 'front', 'side', 'back', 'face', 'hands'] as CameraDebugView[]).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => engine.setShowcaseCameraView(v)}
+                    className={`py-1 text-[10px] font-mono-tab uppercase border cursor-pointer ${
+                      hud.hangarStats.cameraView === v
+                        ? 'bg-[#22d3ee]/20 border-[#22d3ee] text-[#22d3ee]'
+                        : 'bg-white/[0.04] border-white/10 text-[#cbd5e1] hover:border-white/30'
+                    }`}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 6 Character Stances + Aim Toggle */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-mono-tab text-[#93a3b5]">
+                <span>STANCE (6)</span>
+                <button
+                  type="button"
+                  onClick={() => engine.setShowcaseAiming(!hud.hangarStats.aiming)}
+                  className={`px-2 py-0.5 border cursor-pointer ${
+                    hud.hangarStats.aiming
+                      ? 'bg-[#e52d3c]/25 border-[#e52d3c] text-[#fca5a5]'
+                      : 'bg-white/[0.04] border-white/15 text-[#cbd5e1]'
+                  }`}
+                >
+                  {hud.hangarStats.aiming ? 'AIM: ON' : 'AIM: OFF'}
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(['relaxed', 'low_ready', 'slung', 'leaning', 'sitting', 'chatting'] as WaitStanceId[]).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => engine.setShowcaseStance(s)}
+                    className={`py-1 px-1.5 text-[10px] font-mono-tab border cursor-pointer ${
+                      hud.hangarStats.stance === s
+                        ? 'bg-[#f59e0b]/20 border-[#f59e0b] text-[#f59e0b]'
+                        : 'bg-white/[0.04] border-white/10 text-[#cbd5e1] hover:border-white/30'
+                    }`}
+                  >
+                    {s.replace('_', ' ')}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Micro-actions & Bone/IK Gizmo Toggles */}
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => engine.startRun('assault', selDiff)}
-                className="h-[30px] sm:h-[34px] lg:h-[40px] bg-[#161a20]/82 hover:bg-[#222831] border border-white/15 px-2 flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-[#eef4f8] cursor-pointer whitespace-nowrap shrink-0 transition"
+                onClick={() =>
+                  engine.setShowcaseDebugVisuals(!hud.hangarStats.showSkeleton, hud.hangarStats.showIkGizmos)
+                }
+                className={`py-1 text-[10px] font-mono-tab border cursor-pointer ${
+                  hud.hangarStats.showSkeleton
+                    ? 'bg-[#22d3ee]/20 border-[#22d3ee] text-[#22d3ee]'
+                    : 'bg-white/[0.04] border-white/15 text-[#cbd5e1]'
+                }`}
               >
-                <Crosshair size={12} className="text-[#e2e8f0]" />
-                <span>{t.training}</span>
+                BONES: {hud.hangarStats.showSkeleton ? 'ON' : 'OFF'}
               </button>
               <button
                 type="button"
-                onClick={() => engine.setScreen('settings')}
-                className="h-[30px] sm:h-[34px] lg:h-[40px] bg-[#161a20]/82 hover:bg-[#222831] border border-white/15 px-2 flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-bold text-[#eef4f8] cursor-pointer whitespace-nowrap shrink-0 transition"
+                onClick={() =>
+                  engine.setShowcaseDebugVisuals(hud.hangarStats.showSkeleton, !hud.hangarStats.showIkGizmos)
+                }
+                className={`py-1 text-[10px] font-mono-tab border cursor-pointer ${
+                  hud.hangarStats.showIkGizmos
+                    ? 'bg-[#4ade80]/20 border-[#4ade80] text-[#4ade80]'
+                    : 'bg-white/[0.04] border-white/15 text-[#cbd5e1]'
+                }`}
               >
-                <Sliders size={12} className="text-[#e2e8f0]" />
-                <span>{t.sensitivity}</span>
+                IK TARGETS: {hud.hangarStats.showIkGizmos ? 'ON' : 'OFF'}
               </button>
             </div>
 
-            {/* Banner 2: Gold Bullion Purple Vault -> Visit Shop */}
-            <button
-              type="button"
-              onClick={() => engine.setScreen('shop')}
-              className="group relative h-[48px] sm:h-[58px] lg:h-[78px] w-full overflow-hidden border border-[#8b5cf6]/35 hover:border-[#f5c542]/70 bg-[#1c1329] cursor-pointer text-start transition"
-            >
-              <img
-                src={lobbyShopBanner}
-                alt={isRtl ? 'متجر الأسلحة والشخصيات' : 'Visit Shop vault'}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition duration-300"
-              />
-              <div
-                className="absolute inset-0"
-                style={{
-                  background:
-                    'linear-gradient(180deg, rgba(20,12,32,0.08) 0%, rgba(16,10,26,0.82) 100%)',
-                }}
-              />
-              <div className="absolute inset-x-0 bottom-0 px-2.5 py-1 flex items-center justify-between gap-2">
-                <span className="text-[10px] font-mono-tab text-[#fde68a] flex items-center gap-1">
-                  <ShoppingBag size={11} />
-                  {WEAPONS[prog.selectedPrimary].name}
-                </span>
-                <span className="text-[11px] sm:text-xs font-extrabold tracking-wide text-white whitespace-nowrap">
-                  {isRtl ? 'المتجر' : 'Visit Shop'}
-                </span>
+            <div className="space-y-1">
+              <div className="text-[10px] font-mono-tab text-[#93a3b5]">MICRO-ACTION</div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    ['look_around', 'Look'],
+                    ['adjust_helmet', 'Helmet'],
+                    ['check_mag', 'Check Mag'],
+                    ['tighten_belt', 'Belt'],
+                  ] as [RandomMicroAction, string][]
+                ).map(([act, lbl]) => (
+                  <button
+                    key={act}
+                    type="button"
+                    onClick={() => engine.triggerShowcaseAction(act)}
+                    className={`py-1 text-[10px] font-mono-tab border cursor-pointer ${
+                      hud.hangarStats.microAction === act
+                        ? 'bg-[#f59e0b]/20 border-[#f59e0b] text-[#f59e0b]'
+                        : 'bg-white/[0.04] border-white/10 text-[#cbd5e1]'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
               </div>
-            </button>
+            </div>
 
-            {/* Change Mode Card with Desert Courtyard Thumbnail */}
-            <button
-              type="button"
-              onClick={() => engine.setScreen('mode')}
-              className="group relative h-[44px] sm:h-[50px] lg:h-[58px] w-full flex overflow-hidden border border-white/20 hover:border-white/50 bg-[#161a20] cursor-pointer text-start transition"
-            >
-              <div className="w-[54px] sm:w-[62px] shrink-0 bg-[#12161b]/95 border-e border-white/15 px-1.5 flex items-center justify-center text-center leading-[1.1] text-[9px] sm:text-[10px] font-bold uppercase text-white/85">
-                {isRtl ? 'تغيير الوضع' : 'CHANGE MODE'}
+            {/* Live Socket Position / Rotation / Foregrip Sliders */}
+            <div className="bg-[#121923] border border-white/10 p-2 space-y-2 text-[10px] font-mono-tab">
+              <div className="text-[#eef4f8] font-bold">
+                SOCKET OFFSET ({hud.activeWeapon.toUpperCase()} · {hud.hangarStats.aiming ? 'aim' : hud.hangarStats.stance})
               </div>
-              <div className="relative flex-1 min-w-0 overflow-hidden">
-                <img
-                  src={lobbyMapThumb}
-                  alt={isRtl ? 'خريطة قاعدة الجو' : 'Desert sandstone courtyard map'}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center group-hover:scale-[1.04] transition duration-300"
-                />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background: isRtl
-                      ? 'linear-gradient(270deg, rgba(16,19,24,0.9) 0%, rgba(16,19,24,0.58) 55%, rgba(16,19,24,0.22) 100%)'
-                      : 'linear-gradient(90deg, rgba(16,19,24,0.9) 0%, rgba(16,19,24,0.58) 55%, rgba(16,19,24,0.22) 100%)',
-                  }}
-                />
-                <div className="absolute inset-0 px-2 flex flex-col justify-center leading-tight">
-                  <div className="font-display font-extrabold text-xs sm:text-sm tracking-wide text-white uppercase truncate">
-                    {t[selMode]}
-                  </div>
-                  <div className="text-[9px] sm:text-[10px] text-[#e2e8f0]/80 truncate">
-                    {isRtl ? `القاعدة · ${t[selDiff]}` : `Airbase · ${t[selDiff]}`}
-                  </div>
-                </div>
-              </div>
-            </button>
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <label key={`pos-${axis}`} className="flex items-center justify-between gap-2 text-[#93a3b5]">
+                  <span className="w-16">Pos {axis.toUpperCase()}</span>
+                  <input
+                    type="range"
+                    min={-0.3}
+                    max={0.3}
+                    step={0.005}
+                    value={hud.hangarStats.currentOffset.pos[axis]}
+                    onChange={(e) =>
+                      engine.updateShowcaseOffset(
+                        { pos: { ...hud.hangarStats.currentOffset.pos, [axis]: parseFloat(e.target.value) } },
+                        false
+                      )
+                    }
+                    className="flex-1 accent-[#22d3ee]"
+                  />
+                  <span className="w-11 text-end text-[#eef4f8]">
+                    {hud.hangarStats.currentOffset.pos[axis].toFixed(3)}
+                  </span>
+                </label>
+              ))}
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <label key={`rot-${axis}`} className="flex items-center justify-between gap-2 text-[#93a3b5]">
+                  <span className="w-16">Rot {axis.toUpperCase()}°</span>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    value={hud.hangarStats.currentOffset.rotDeg[axis]}
+                    onChange={(e) =>
+                      engine.updateShowcaseOffset(
+                        { rotDeg: { ...hud.hangarStats.currentOffset.rotDeg, [axis]: parseFloat(e.target.value) } },
+                        false
+                      )
+                    }
+                    className="flex-1 accent-[#f59e0b]"
+                  />
+                  <span className="w-11 text-end text-[#eef4f8]">
+                    {Math.round(hud.hangarStats.currentOffset.rotDeg[axis])}°
+                  </span>
+                </label>
+              ))}
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <label key={`fg-${axis}`} className="flex items-center justify-between gap-2 text-[#93a3b5]">
+                  <span className="w-16">Grip {axis.toUpperCase()}</span>
+                  <input
+                    type="range"
+                    min={-0.2}
+                    max={0.65}
+                    step={0.01}
+                    value={hud.hangarStats.currentOffset.foregripOffset[axis]}
+                    onChange={(e) =>
+                      engine.updateShowcaseOffset(
+                        {
+                          foregripOffset: {
+                            ...hud.hangarStats.currentOffset.foregripOffset,
+                            [axis]: parseFloat(e.target.value),
+                          },
+                        },
+                        false
+                      )
+                    }
+                    className="flex-1 accent-[#4ade80]"
+                  />
+                  <span className="w-11 text-end text-[#eef4f8]">
+                    {hud.hangarStats.currentOffset.foregripOffset[axis].toFixed(2)}
+                  </span>
+                </label>
+              ))}
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <label key={`el-${axis}`} className="flex items-center justify-between gap-2 text-[#93a3b5]">
+                  <span className="w-16">Elbow {axis.toUpperCase()}</span>
+                  <input
+                    type="range"
+                    min={-0.65}
+                    max={1.45}
+                    step={0.02}
+                    value={hud.hangarStats.currentOffset.elbowPole[axis]}
+                    onChange={(e) =>
+                      engine.updateShowcaseOffset(
+                        {
+                          elbowPole: {
+                            ...hud.hangarStats.currentOffset.elbowPole,
+                            [axis]: parseFloat(e.target.value),
+                          },
+                        },
+                        false
+                      )
+                    }
+                    className="flex-1 accent-[#a78bfa]"
+                  />
+                  <span className="w-11 text-end text-[#eef4f8]">
+                    {hud.hangarStats.currentOffset.elbowPole[axis].toFixed(2)}
+                  </span>
+                </label>
+              ))}
 
-            {/* Primary Emerald Green PLAY Button matching reference */}
-            <button
-              type="button"
-              onClick={() => engine.startRun(selMode, selDiff)}
-              className="w-full h-[42px] sm:h-[48px] lg:h-[56px] bg-[#529e3b] hover:bg-[#5eb344] active:scale-[0.99] border-t border-[#91df77]/70 border-b-2 border-[#2f661f] text-white font-display font-extrabold text-xl sm:text-2xl tracking-[0.12em] uppercase shadow-[0_6px_18px_rgba(0,0,0,0.45)] cursor-pointer flex items-center justify-center whitespace-nowrap shrink-0 transition"
-            >
-              {isRtl ? 'العب' : 'PLAY'}
-            </button>
-          </aside>
-        </main>
-
-        {/* BOTTOM FOOTER BAR — Live Joined Squad Slots & Invite Callout */}
-        <footer className="relative z-20 pointer-events-auto bg-[#0f1216]/85 border-t border-white/10 px-3 sm:px-6 py-1.5 sm:py-2 flex flex-col items-center justify-center gap-1">
-          <div className="flex items-center gap-1.5">
-            {Array.from({ length: 4 }).map((_, idx) => {
-              const mate = squadMates[idx];
-              const mateOp =
-                mate && mate.operator && Object.prototype.hasOwnProperty.call(OPERATORS, mate.operator)
-                  ? OPERATORS[mate.operator as OperatorId]
-                  : null;
-              return (
+              <div className="flex gap-1.5 pt-1">
                 <button
-                  key={mate ? mate.id : `slot-${idx}`}
                   type="button"
-                  onClick={() => engine.setScreen('online_lobby')}
-                  title={
-                    mate
-                      ? `${mate.name}${mateOp ? ` · ${mateOp.name}` : ''}`
-                      : isRtl
-                        ? 'دعوة صديق عبر الغرفة'
-                        : 'Invite friend to room'
-                  }
-                  className={`h-6 sm:h-7 px-1.5 min-w-[26px] sm:min-w-[28px] rounded-[2px] border flex items-center justify-center gap-1 cursor-pointer transition ${
-                    mate
-                      ? mate.team === 'blue'
-                        ? 'bg-[#122634] border-[#22d3ee]/70 text-[10px] font-bold text-[#e0f9ff]'
-                        : 'bg-[#2c1518] border-[#e52d3c]/70 text-[10px] font-bold text-[#ffd5d8]'
-                      : 'bg-white/[0.06] hover:bg-white/[0.14] border-white/20 text-white/55 hover:text-white'
-                  }`}
+                  onClick={() => {
+                    engine.updateShowcaseOffset({}, true);
+                    setSavedNotice(true);
+                    setTimeout(() => setSavedNotice(false), 1500);
+                  }}
+                  className="flex-1 py-1.5 bg-[#f59e0b] text-[#0b0f14] font-bold cursor-pointer"
                 >
-                  {mate ? (
-                    <>
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#4ade80] shrink-0" />
-                      <span className="max-w-[74px] truncate">{mate.name}</span>
-                    </>
-                  ) : (
-                    <Plus size={12} />
-                  )}
+                  {savedNotice ? 'SAVED!' : 'SAVE OFFSET'}
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  onClick={() => engine.resetShowcaseOffsets()}
+                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-[#eef4f8] cursor-pointer"
+                >
+                  RESET
+                </button>
+              </div>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => engine.setScreen('online_lobby')}
-            className="text-[10px] sm:text-xs font-display font-bold tracking-[0.08em] uppercase text-white/90 hover:text-white cursor-pointer whitespace-nowrap"
-          >
-            {activeRoom && squadMates.length > 0 ? (
-              isRtl ? (
-                <>
-                  في الغرفة <span className="text-[#4ade80]">{activeRoom.players.length}</span> لاعبين · ادعُ المزيد
-                </>
-              ) : (
-                <>
-                  <span className="text-[#4ade80]">{activeRoom.players.length}</span> IN SQUAD · INVITE MORE{' '}
-                  <span className="text-[#f5c542]">FRIENDS</span>
-                </>
-              )
-            ) : isRtl ? (
-              <>
-                ادعُ <span className="text-[#f5c542]">أصدقاءك</span> للانضمام إلى الغرفة
-              </>
-            ) : (
-              <>
-                INVITE YOUR <span className="text-[#f5c542]">FRIENDS</span> TO JOIN A LOBBY
-              </>
-            )}
-          </button>
-        </footer>
+        )}
+
+        {/* INVITE SQUAD MODAL */}
+        {inviteModalOpen && (
+          <div className="fixed inset-0 z-40 bg-black/75 flex items-center justify-center p-4 pointer-events-auto">
+            <div className="gd-panel w-full max-w-md p-5 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                <div>
+                  <h3 className="font-display font-extrabold text-xl text-[#eef4f8]">{t.invite}</h3>
+                  <p className="text-[11px] text-[#93a3b5]">{t.mockSquadNote}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInviteModalOpen(false)}
+                  className="p-1.5 bg-white/5 hover:bg-white/15 border border-white/15 cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+                {MOCK_FRIENDS.map((fr) => {
+                  const alreadyIn = (hud.squadSlots || []).some((m) => m.id === fr.id);
+                  const squadFull = (hud.squadSlots || []).length >= 3;
+                  return (
+                    <div
+                      key={fr.id}
+                      className="bg-[#131a24] border border-white/15 p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#eef4f8] truncate">
+                          {fr.callsign} <span className="text-[10px] font-mono-tab text-[#f59e0b]">LV.{fr.level}</span>
+                        </div>
+                        <div className="text-[11px] text-[#93a3b5]">
+                          {isRtl ? fr.roleAr : fr.roleEn} · {OPERATORS[fr.operator].name}
+                        </div>
+                      </div>
+                      {alreadyIn ? (
+                        <button
+                          type="button"
+                          onClick={() => engine.removeSquadMember(fr.id)}
+                          className="gd-btn gd-btn-secondary px-3 py-1.5 text-[11px]"
+                        >
+                          {isRtl ? 'إزالة' : 'REMOVE'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={squadFull}
+                          onClick={() => engine.inviteMockFriend(fr)}
+                          className="gd-btn bg-[#f59e0b] text-[#0b0f14] px-3 py-1.5 text-[11px] disabled:opacity-40"
+                        >
+                          <Plus size={12} /> {t.invite}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SELECT MAP MODAL */}
+        {mapModalOpen && (
+          <div className="fixed inset-0 z-40 bg-black/78 flex items-center justify-center p-4 pointer-events-auto">
+            <div className="gd-panel w-full max-w-3xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                <h3 className="font-display font-extrabold text-2xl text-[#eef4f8]">{t.selectMap}</h3>
+                <button
+                  type="button"
+                  onClick={() => setMapModalOpen(false)}
+                  className="p-1.5 bg-white/5 hover:bg-white/15 border border-white/15 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {(Object.keys(BR_MAPS) as MapId[]).map((mid) => {
+                  const m = BR_MAPS[mid];
+                  const selected = hud.selectedMap === mid;
+                  return (
+                    <button
+                      key={mid}
+                      type="button"
+                      onClick={() => {
+                        engine.setSelectedMap(mid);
+                        setMapModalOpen(false);
+                      }}
+                      className={`border text-start overflow-hidden flex flex-col cursor-pointer transition ${
+                        selected
+                          ? 'border-[#f59e0b] bg-[#f59e0b]/12'
+                          : 'border-white/15 bg-[#121821] hover:border-white/45'
+                      }`}
+                    >
+                      <div className="relative h-32 w-full overflow-hidden">
+                        <img
+                          src={MAP_IMAGES[mid]}
+                          alt={isRtl ? m.nameAr : m.nameEn}
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute bottom-1.5 start-2 bg-black/75 px-2 py-0.5 text-[10px] font-mono-tab text-[#f59e0b]">
+                          {m.sizeLabel} · {m.playersLabel}
+                        </div>
+                      </div>
+                      <div className="p-3 space-y-1">
+                        <div className="font-display font-extrabold text-lg text-[#eef4f8]">
+                          {isRtl ? m.nameAr : m.nameEn}
+                        </div>
+                        <div className="text-[11px] font-bold text-[#22d3ee]">
+                          {isRtl ? m.regionAr : m.regionEn}
+                        </div>
+                        <p className="text-[11px] text-[#93a3b5] leading-snug">
+                          {isRtl ? m.descAr : m.descEn}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
-  // MODE & DIFFICULTY SELECT
+  // MODE & DIFFICULTY SELECT (retained cleanly for direct Training / Arena access)
   if (hud.screen === 'mode') {
     const board = prog.leaderboard
       .filter((r) => r.mode === selMode && r.difficulty === selDiff)
@@ -652,7 +1782,7 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-display font-extrabold text-3xl tracking-wider text-[#eef4f8]">{t.mode}</h2>
             <button onClick={() => engine.setScreen('title')} className="gd-btn gd-btn-secondary px-3 py-1.5 text-xs">
-              <ChevronLeft size={14} /> {t.back}
+              <ChevronLeft size={14} className={isRtl ? 'rotate-180' : ''} /> {t.back}
             </button>
           </div>
 
@@ -685,7 +1815,6 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
             ))}
           </div>
 
-          {/* Local Leaderboard */}
           <div className="border-t border-white/15 pt-3 mb-5">
             <div className="flex items-center gap-2 text-xs font-display font-bold tracking-wider text-[#22d3ee] mb-2">
               <Trophy size={13} /> {t.bestRuns}
@@ -768,7 +1897,7 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
               onClick={() => (room ? engine.leaveOnlineRoom() : engine.setScreen('title'))}
               className="gd-btn gd-btn-secondary px-3 py-1.5 text-xs"
             >
-              <ChevronLeft size={14} /> {room ? t.leaveRoom : t.back}
+              <ChevronLeft size={14} className={isRtl ? 'rotate-180' : ''} /> {room ? t.leaveRoom : t.back}
             </button>
           </div>
 
@@ -845,7 +1974,6 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* BLUE TEAM */}
                 <div className="gd-panel-sm p-4 border-t-2 border-t-[#22d3ee]">
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-display font-extrabold text-lg text-[#22d3ee]">
@@ -869,7 +1997,6 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
                   </div>
                 </div>
 
-                {/* RED TEAM */}
                 <div className="gd-panel-sm p-4 border-t-2 border-t-[#e52d3c]">
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-display font-extrabold text-lg text-[#e52d3c]">
@@ -919,630 +2046,28 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
     );
   }
 
-  // SHOP — Live 3D Pre-Purchase Preview for Operators, Tiered Weapon Skins & Weapons
-  if (hud.screen === 'shop') {
-    const tiers: SkinTier[] = ['common', 'rare', 'epic', 'legendary', 'mythic'];
-    const allWeaponIds: WeaponId[] = ['vx9', 'breaker12', 'sparrow', 'longbow', 'skylance'];
-    const shortWeaponLabel: Record<WeaponId, string> = {
-      vx9: 'VX-9',
-      breaker12: 'B-12',
-      sparrow: 'SPW',
-      longbow: 'LGB',
-      skylance: 'SKY',
-    };
-
-    const handleRedeem = () => {
-      const res = engine.redeemCode(redeemInput);
-      setShopMsg({ ok: res.ok, text: res.message });
-      if (res.ok) setRedeemInput('');
-    };
-
-    const handleBuyOrEquipOp = (id: OperatorId) => {
-      const res = engine.buyOrEquipOperator(id);
-      if (!res.ok && res.reason) setShopMsg({ ok: false, text: res.reason });
-      else {
-        setPreviewOp(id);
-        setShopMsg({
-          ok: true,
-          text: isRtl ? `تم تجهيز ${OPERATORS[id].name}` : `${OPERATORS[id].name} equipped`,
-        });
-      }
-    };
-
-    const handleBuyOrEquipSkin = (id: WeaponFinishId) => {
-      const res = engine.buyOrEquipSkin(id);
-      if (!res.ok && res.reason) setShopMsg({ ok: false, text: res.reason });
-      else {
-        setPreviewSkin(id);
-        setShopMsg({
-          ok: true,
-          text: isRtl ? `تم تجهيز سكن ${WEAPON_FINISHES[id].name}` : `${WEAPON_FINISHES[id].name} equipped`,
-        });
-      }
-    };
-
-    const handleEquipWeapon = (id: WeaponId) => {
-      const w = WEAPONS[id];
-      if (prog.level < w.unlockLevel) {
-        setShopMsg({
-          ok: false,
-          text: isRtl ? `يتطلب المستوى ${w.unlockLevel}` : `Requires level ${w.unlockLevel}`,
-        });
-        return;
-      }
-      engine.updateCosmetics(id, prog.selectedFinish, prog.selectedGlove);
-      setPreviewWeapon(id);
-      setShopMsg({
-        ok: true,
-        text: isRtl ? `تم تجهيز ${w.name}` : `${w.name} equipped`,
-      });
-    };
-
-    const selOp = OPERATORS[previewOp] || OPERATORS.vex;
-    const selOpOwned = prog.ownedOperators.includes(previewOp);
-    const selOpEquipped = prog.selectedOperator === previewOp;
-    const selOpTier = TIER_META[selOp.tier];
-
-    const selSkin = WEAPON_FINISHES[previewSkin] || WEAPON_FINISHES.standard;
-    const selSkinOwned = prog.ownedSkins.includes(previewSkin);
-    const selSkinEquipped = prog.selectedFinish === previewSkin;
-    const selSkinTier = TIER_META[selSkin.tier];
-
-    const selWep = WEAPONS[previewWeapon] || WEAPONS.vx9;
-    const selWepUnlocked = prog.level >= selWep.unlockLevel;
-    const selWepEquipped = prog.selectedPrimary === previewWeapon;
-
+  // SHOP / ARMOURY SUBSCREEN FALLBACKS (redirect or handle smoothly)
+  if (hud.screen === 'shop' || hud.screen === 'armoury') {
     return (
-      <div
-        dir={isRtl ? 'rtl' : 'ltr'}
-        className="fixed inset-0 z-30 flex items-stretch justify-between p-2.5 sm:p-4 safe-pad pointer-events-none overflow-hidden"
-      >
-        {/* Drag-to-rotate live 3D showcase backdrop */}
-        <div
-          onPointerDown={handleStagePointerDown}
-          onPointerMove={handleStagePointerMove}
-          onPointerUp={handleStagePointerUp}
-          onPointerCancel={handleStagePointerUp}
-          className="fixed inset-0 z-0 pointer-events-auto cursor-grab active:cursor-grabbing touch-none"
-        />
-        <div
-          className="fixed inset-0 pointer-events-none z-0"
-          style={{
-            background: isRtl
-              ? 'linear-gradient(270deg, rgba(11,15,20,0.88) 0%, rgba(11,15,20,0.42) 38%, rgba(11,15,20,0) 70%)'
-              : 'linear-gradient(90deg, rgba(11,15,20,0.88) 0%, rgba(11,15,20,0.42) 38%, rgba(11,15,20,0) 70%)',
-          }}
-        />
-
-        {/* LEFT COMPACT CATALOG (No backdrop-blur over WebGL) */}
-        <div className="relative z-10 w-full max-w-[300px] sm:max-w-[360px] lg:max-w-[430px] max-h-full bg-[#10151c]/90 border border-white/15 shadow-2xl flex flex-col p-3 sm:p-4 pointer-events-auto overflow-hidden">
-          <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <ShoppingBag size={18} className="text-[#f5c542] shrink-0" />
-              <h2 className="font-display font-extrabold text-xl sm:text-2xl tracking-wider text-[#eef4f8] truncate">
-                {t.shop}
-              </h2>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <div className="bg-[#0b0f14] border border-white/15 px-2 py-1 flex items-center gap-1 text-[11px] font-mono-tab font-bold text-[#eef4f8]">
-                <Coins size={13} className="text-[#f5c542]" />
-                <span>{prog.coins.toLocaleString()}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => engine.goBackFromSubmenu()}
-                className="gd-btn gd-btn-secondary px-2.5 py-1 text-[11px]"
-              >
-                <ChevronLeft size={13} /> {t.back}
-              </button>
-            </div>
-          </div>
-
-          {/* Redeem Code Box */}
-          <div className="bg-[#0b0f14]/85 border border-white/15 p-1.5 mb-2.5 flex items-center gap-1.5 shrink-0">
-            <KeyRound size={13} className="text-[#22d3ee] shrink-0 ms-1" />
-            <input
-              type="text"
-              value={redeemInput}
-              onChange={(e) => setRedeemInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleRedeem()}
-              placeholder={t.redeemPlaceholder}
-              className="flex-1 min-w-0 bg-transparent px-1.5 py-1 text-[11px] font-mono-tab text-[#eef4f8] focus:outline-none"
-            />
-            <button type="button" onClick={handleRedeem} className="gd-btn gd-btn-cyan px-2.5 py-1 text-[10px]">
-              {t.redeemBtn}
-            </button>
-          </div>
-
-          {shopMsg && (
-            <div
-              className={`mb-2 px-2.5 py-1.5 text-[11px] font-mono-tab border shrink-0 ${
-                shopMsg.ok
-                  ? 'border-[#4ade80]/60 bg-[#4ade80]/12 text-[#86efac]'
-                  : 'border-[#e52d3c]/70 bg-[#e52d3c]/15 text-[#ff9ca4]'
-              }`}
-            >
-              {shopMsg.text}
-            </div>
-          )}
-
-          {/* Category Tabs */}
-          <div className="grid grid-cols-3 gap-1.5 mb-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShopTab('operators')}
-              className={`gd-btn py-1.5 px-2 text-[11px] ${shopTab === 'operators' ? 'gd-btn-primary' : 'gd-btn-secondary'}`}
-            >
-              <Users size={12} /> {t.operators}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShopTab('skins')}
-              className={`gd-btn py-1.5 px-2 text-[11px] ${shopTab === 'skins' ? 'gd-btn-primary' : 'gd-btn-secondary'}`}
-            >
-              <Sparkles size={12} /> {t.weaponSkins}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShopTab('weapons')}
-              className={`gd-btn py-1.5 px-2 text-[11px] ${shopTab === 'weapons' ? 'gd-btn-primary' : 'gd-btn-secondary'}`}
-            >
-              <Crosshair size={12} /> {isRtl ? 'الأسلحة' : 'Weapons'}
-            </button>
-          </div>
-
-          {/* Scrollable Item Grid — clicking ANY item previews it live in 3D before purchasing */}
-          <div className="flex-1 min-h-0 overflow-y-auto pe-1 space-y-2.5">
-            {shopTab === 'operators' && (
-              <div className="grid grid-cols-2 gap-2">
-                {(Object.keys(OPERATORS) as OperatorId[]).map((id) => {
-                  const op = OPERATORS[id];
-                  const owned = prog.ownedOperators.includes(id);
-                  const equipped = prog.selectedOperator === id;
-                  const active = previewOp === id;
-                  const tier = TIER_META[op.tier];
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        setPreviewOp(id);
-                        setShopMsg(null);
-                      }}
-                      className={`p-2.5 text-start flex flex-col justify-between gap-1.5 border transition cursor-pointer ${
-                        active
-                          ? 'border-[#f5c542] bg-[#f5c542]/12'
-                          : equipped
-                            ? 'border-[#22d3ee]/70 bg-[#22d3ee]/10'
-                            : 'border-white/15 bg-white/[0.03] hover:border-white/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className="w-3 h-3 border border-white/40 shrink-0"
-                          style={{ backgroundColor: `#${op.visorColor.toString(16).padStart(6, '0')}` }}
-                        />
-                        <span className="text-[9px] font-mono-tab font-bold" style={{ color: tier.color }}>
-                          {isRtl ? tier.labelAr : tier.labelEn}
-                        </span>
-                      </div>
-                      <div className="font-display font-extrabold text-base text-[#eef4f8] leading-tight">
-                        {op.name}
-                      </div>
-                      <div className="text-[10px] font-mono-tab flex items-center justify-between gap-1">
-                        {equipped ? (
-                          <span className="text-[#22d3ee] font-bold flex items-center gap-0.5">
-                            <Check size={10} /> {t.equipped}
-                          </span>
-                        ) : owned ? (
-                          <span className="text-[#86efac] font-bold">{isRtl ? 'مملوك' : 'OWNED'}</span>
-                        ) : (
-                          <span className="text-[#f5c542] font-bold flex items-center gap-1">
-                            <Coins size={10} /> {op.price.toLocaleString()}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {shopTab === 'skins' &&
-              tiers.map((tierKey) => {
-                const items = (Object.keys(WEAPON_FINISHES) as WeaponFinishId[]).filter(
-                  (fid) => WEAPON_FINISHES[fid].tier === tierKey
-                );
-                if (items.length === 0) return null;
-                const meta = TIER_META[tierKey];
-                return (
-                  <div key={tierKey}>
-                    <div
-                      className="text-[10px] font-display font-extrabold tracking-widest mb-1.5 flex items-center gap-1.5"
-                      style={{ color: meta.color }}
-                    >
-                      <span className="w-2 h-2 inline-block" style={{ backgroundColor: meta.color }} />
-                      {isRtl ? meta.labelAr : meta.labelEn}
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {items.map((fid) => {
-                        const sk = WEAPON_FINISHES[fid];
-                        const owned = prog.ownedSkins.includes(fid);
-                        const equipped = prog.selectedFinish === fid;
-                        const active = previewSkin === fid;
-                        return (
-                          <button
-                            key={fid}
-                            type="button"
-                            onClick={() => {
-                              setPreviewSkin(fid);
-                              setShopMsg(null);
-                            }}
-                            className={`p-2 text-start flex flex-col justify-between gap-1.5 border transition cursor-pointer ${
-                              active
-                                ? 'border-[#f5c542] bg-[#f5c542]/12'
-                                : equipped
-                                  ? 'border-[#22d3ee]/70 bg-[#22d3ee]/10'
-                                  : 'border-white/15 bg-white/[0.03] hover:border-white/40'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className="w-4 h-3 border border-white/40 shrink-0"
-                                style={{
-                                  background: `linear-gradient(120deg, #${sk.primary.toString(16).padStart(6, '0')} 50%, #${sk.accent.toString(16).padStart(6, '0')} 50%)`,
-                                }}
-                              />
-                              <span className="font-display font-bold text-xs text-[#eef4f8] truncate">
-                                {sk.name}
-                              </span>
-                            </div>
-                            <div className="text-[10px] font-mono-tab flex items-center justify-between">
-                              {equipped ? (
-                                <span className="text-[#22d3ee] font-bold flex items-center gap-0.5">
-                                  <Check size={10} /> {t.equipped}
-                                </span>
-                              ) : owned ? (
-                                <span className="text-[#86efac] font-bold">{isRtl ? 'مملوك' : 'OWNED'}</span>
-                              ) : (
-                                <span className="text-[#f5c542] font-bold flex items-center gap-1">
-                                  <Coins size={10} /> {sk.price.toLocaleString()}
-                                </span>
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-
-            {shopTab === 'weapons' && (
-              <div className="grid grid-cols-1 gap-2">
-                {allWeaponIds.map((wid) => {
-                  const w = WEAPONS[wid];
-                  const unlocked = prog.level >= w.unlockLevel;
-                  const equipped = prog.selectedPrimary === wid;
-                  const active = previewWeapon === wid;
-                  return (
-                    <button
-                      key={wid}
-                      type="button"
-                      onClick={() => {
-                        setPreviewWeapon(wid);
-                        setShopMsg(null);
-                      }}
-                      className={`p-2.5 text-start flex items-center justify-between gap-2 border transition cursor-pointer ${
-                        active
-                          ? 'border-[#f5c542] bg-[#f5c542]/12'
-                          : equipped
-                            ? 'border-[#22d3ee]/70 bg-[#22d3ee]/10'
-                            : 'border-white/15 bg-white/[0.03] hover:border-white/40'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="font-display font-extrabold text-base text-[#eef4f8] leading-tight">
-                          {w.name}
-                        </div>
-                        <div className="text-[10px] text-[#93a3b5] truncate">
-                          {w.damage} DMG · {w.rpm} RPM
-                        </div>
-                      </div>
-                      <div className="text-[10px] font-mono-tab shrink-0">
-                        {equipped ? (
-                          <span className="text-[#22d3ee] font-bold">{t.equipped}</span>
-                        ) : unlocked ? (
-                          <span className="text-[#86efac] font-bold">{isRtl ? 'متاح' : 'UNLOCKED'}</span>
-                        ) : (
-                          <span className="text-[#ff9ca4] font-bold flex items-center gap-1">
-                            <Lock size={10} /> LVL {w.unlockLevel}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* RIGHT: Open Live 3D Stage + Floating Preview Inspector & Buy Action */}
-        <div className="relative z-10 flex-1 min-w-0 flex flex-col justify-between items-end ps-2 pointer-events-none">
-          {/* Top-right compact rotate reset hint */}
+      <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-30 bg-[#0b0f14]/84 flex items-center justify-center p-4">
+        <div className="gd-panel p-6 text-center space-y-3">
+          <div className="font-display font-bold text-xl text-[#eef4f8]">{t.shop}</div>
           <button
             type="button"
             onClick={() => {
-              setPreviewOp(prog.selectedOperator);
-              setPreviewWeapon(prog.selectedPrimary);
-              setPreviewSkin(prog.selectedFinish);
-              engine.clearShowcasePreview();
+              engine.setScreen('title');
+              engine.setLobbyTab(hud.screen === 'shop' ? 'shop' : 'inventory');
             }}
-            className="pointer-events-auto bg-[#10151c]/80 hover:bg-[#1a222d] border border-white/20 px-2.5 py-1.5 text-[10px] font-mono-tab text-white/80 flex items-center gap-1.5 cursor-pointer"
+            className="gd-btn gd-btn-primary px-5 py-2 text-xs"
           >
-            <RotateCcw size={11} />
-            <span>{isRtl ? 'اسحب للتدوير' : 'DRAG TO ROTATE'}</span>
+            {t.back}
           </button>
-
-          {/* Bottom-right Live Preview Inspector Card */}
-          <div className="pointer-events-auto w-full max-w-[300px] sm:max-w-[330px] bg-[#10151c]/92 border border-white/20 shadow-2xl p-3 sm:p-3.5 space-y-2.5">
-            {shopTab === 'operators' && (
-              <>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-display font-extrabold text-xl text-[#eef4f8] leading-none">
-                        {selOp.name}
-                      </span>
-                      <span
-                        className="text-[10px] font-mono-tab font-bold"
-                        style={{ color: selOpTier.color }}
-                      >
-                        {isRtl ? selOpTier.labelAr : selOpTier.labelEn}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[#93a3b5] mt-0.5">
-                      {isRtl ? selOp.titleAr : selOp.titleEn}
-                    </div>
-                  </div>
-                  {!selOpOwned && (
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 border border-[#f5c542]/60 text-[#f5c542] flex items-center gap-1 shrink-0">
-                      <Eye size={10} /> {isRtl ? 'معاينة' : 'PREVIEW'}
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] font-mono-tab text-[#22d3ee] font-bold">
-                  {isRtl ? selOp.powerAr : selOp.powerEn}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleBuyOrEquipOp(previewOp)}
-                  className={`gd-btn w-full py-2 text-xs ${
-                    selOpEquipped ? 'gd-btn-cyan' : selOpOwned ? 'gd-btn-secondary' : 'gd-btn-primary'
-                  }`}
-                >
-                  {selOpEquipped
-                    ? t.equipped
-                    : selOpOwned
-                      ? t.equip
-                      : `${t.buy} · ${selOp.price.toLocaleString()}`}
-                </button>
-              </>
-            )}
-
-            {shopTab === 'skins' && (
-              <>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="w-4 h-3 border border-white/40 shrink-0"
-                        style={{
-                          background: `linear-gradient(120deg, #${selSkin.primary.toString(16).padStart(6, '0')} 50%, #${selSkin.accent.toString(16).padStart(6, '0')} 50%)`,
-                        }}
-                      />
-                      <span className="font-display font-extrabold text-lg text-[#eef4f8] leading-none">
-                        {selSkin.name}
-                      </span>
-                    </div>
-                    <div
-                      className="text-[11px] font-mono-tab font-bold mt-1"
-                      style={{ color: selSkinTier.color }}
-                    >
-                      {isRtl ? selSkinTier.labelAr : selSkinTier.labelEn} ·{' '}
-                      {isRtl ? selSkin.statAr : selSkin.statEn}
-                    </div>
-                  </div>
-                  {!selSkinOwned && (
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 border border-[#f5c542]/60 text-[#f5c542] flex items-center gap-1 shrink-0">
-                      <Eye size={10} /> {isRtl ? 'معاينة' : 'PREVIEW'}
-                    </span>
-                  )}
-                </div>
-
-                {/* Quick weapon switcher chips so players can preview any skin on all 5 weapons */}
-                <div className="flex items-center gap-1 flex-wrap">
-                  {allWeaponIds.map((wid) => (
-                    <button
-                      key={wid}
-                      type="button"
-                      onClick={() => setPreviewWeapon(wid)}
-                      className={`px-2 py-0.5 text-[10px] font-mono-tab font-bold border cursor-pointer transition ${
-                        previewWeapon === wid
-                          ? 'border-[#22d3ee] bg-[#22d3ee]/20 text-white'
-                          : 'border-white/15 bg-white/5 text-white/65 hover:text-white'
-                      }`}
-                    >
-                      {shortWeaponLabel[wid]}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleBuyOrEquipSkin(previewSkin)}
-                  className={`gd-btn w-full py-2 text-xs ${
-                    selSkinEquipped ? 'gd-btn-cyan' : selSkinOwned ? 'gd-btn-secondary' : 'gd-btn-primary'
-                  }`}
-                >
-                  {selSkinEquipped
-                    ? t.equipped
-                    : selSkinOwned
-                      ? t.equip
-                      : `${t.buy} · ${selSkin.price.toLocaleString()}`}
-                </button>
-              </>
-            )}
-
-            {shopTab === 'weapons' && (
-              <>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-display font-extrabold text-xl text-[#eef4f8] leading-none">
-                      {selWep.name}
-                    </div>
-                    <div className="text-[11px] text-[#93a3b5] mt-0.5">{selWep.role}</div>
-                  </div>
-                  {!selWepUnlocked && (
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 border border-[#f5c542]/60 text-[#f5c542] flex items-center gap-1 shrink-0">
-                      <Eye size={10} /> {isRtl ? 'معاينة' : 'PREVIEW'}
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono-tab">
-                  <div className="bg-white/5 border border-white/10 px-2 py-1 text-center">
-                    <div className="text-white/50">DMG</div>
-                    <div className="text-[#eef4f8] font-bold">{selWep.damage}</div>
-                  </div>
-                  <div className="bg-white/5 border border-white/10 px-2 py-1 text-center">
-                    <div className="text-white/50">RPM</div>
-                    <div className="text-[#eef4f8] font-bold">{selWep.rpm}</div>
-                  </div>
-                  <div className="bg-white/5 border border-white/10 px-2 py-1 text-center">
-                    <div className="text-white/50">MAG</div>
-                    <div className="text-[#eef4f8] font-bold">{selWep.magSize}</div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={!selWepUnlocked}
-                  onClick={() => handleEquipWeapon(previewWeapon)}
-                  className={`gd-btn w-full py-2 text-xs disabled:opacity-50 ${
-                    selWepEquipped ? 'gd-btn-cyan' : selWepUnlocked ? 'gd-btn-primary' : 'gd-btn-secondary'
-                  }`}
-                >
-                  {selWepEquipped
-                    ? t.equipped
-                    : selWepUnlocked
-                      ? t.equip
-                      : `${t.locked} · ${t.unlockLv} ${selWep.unlockLevel}`}
-                </button>
-              </>
-            )}
-          </div>
         </div>
       </div>
     );
   }
 
-  // ARMOURY
-  if (hud.screen === 'armoury') {
-    const primaries: WeaponId[] = ['vx9', 'breaker12', 'sparrow', 'longbow'];
-    return (
-      <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-30 bg-[#0b0f14]/84 flex items-center justify-center p-4 safe-pad overflow-auto">
-        <div className="gd-panel w-full max-w-4xl p-5 sm:p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-display font-extrabold text-3xl tracking-wider">{t.armoury}</h2>
-              <div className="text-xs font-mono-tab text-[#93a3b5]">LVL {prog.level} · {prog.xp.toLocaleString()} XP</div>
-            </div>
-            <button onClick={() => engine.goBackFromSubmenu()} className="gd-btn gd-btn-secondary px-3 py-1.5 text-xs">
-              <ChevronLeft size={14} /> {t.back}
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-5">
-            {primaries.map((id) => {
-              const w = WEAPONS[id];
-              const unlocked = prog.level >= w.unlockLevel;
-              const selected = prog.selectedPrimary === id;
-              return (
-                <button
-                  key={id}
-                  disabled={!unlocked}
-                  onClick={() => engine.updateCosmetics(id, prog.selectedFinish, prog.selectedGlove)}
-                  className={`gd-panel-sm p-3 text-left flex flex-col justify-between min-h-[108px] cursor-pointer disabled:opacity-50 ${
-                    selected ? 'border-[#22d3ee] bg-[#22d3ee]/10' : 'border-white/20'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-display font-bold text-base text-[#eef4f8]">{w.name}</span>
-                      {!unlocked && <Lock size={13} className="text-[#e52d3c]" />}
-                    </div>
-                    <div className="text-[11px] text-[#93a3b5]">{w.role}</div>
-                  </div>
-                  <div className="text-[10px] font-mono-tab mt-2 text-[#22d3ee]">
-                    {!unlocked ? `${t.locked} · ${t.unlockLv} ${w.unlockLevel}` : selected ? t.equipped : `${w.damage} DMG · ${w.rpm} RPM`}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <div className="text-xs font-display font-bold tracking-wider text-[#93a3b5] mb-2">WEAPON FINISH</div>
-              <div className="flex flex-wrap gap-2">
-                {(Object.keys(WEAPON_FINISHES) as WeaponFinishId[]).map((fid) => {
-                  const f = WEAPON_FINISHES[fid];
-                  const unlocked = prog.ownedSkins.includes(fid);
-                  return (
-                    <button
-                      key={fid}
-                      disabled={!unlocked}
-                      onClick={() => engine.updateCosmetics(prog.selectedPrimary, fid, prog.selectedGlove)}
-                      className={`gd-btn px-3 py-1.5 text-xs disabled:opacity-45 ${
-                        prog.selectedFinish === fid ? 'gd-btn-cyan' : 'gd-btn-secondary'
-                      }`}
-                    >
-                      <span className="w-2.5 h-2.5 inline-block border border-white/30" style={{ backgroundColor: `#${f.accent.toString(16).padStart(6, '0')}` }} />
-                      {f.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs font-display font-bold tracking-wider text-[#93a3b5] mb-2">GLOVE STYLE</div>
-              <div className="flex flex-wrap gap-2">
-                {(Object.keys(GLOVE_STYLES) as GloveStyleId[]).map((gid) => {
-                  const g = GLOVE_STYLES[gid];
-                  const unlocked = prog.level >= g.unlockLevel;
-                  return (
-                    <button
-                      key={gid}
-                      disabled={!unlocked}
-                      onClick={() => engine.updateCosmetics(prog.selectedPrimary, prog.selectedFinish, gid)}
-                      className={`gd-btn px-3 py-1.5 text-xs disabled:opacity-45 ${
-                        prog.selectedGlove === gid ? 'gd-btn-cyan' : 'gd-btn-secondary'
-                      }`}
-                    >
-                      <span className="w-2.5 h-2.5 inline-block border border-white/30" style={{ backgroundColor: `#${g.sleeve.toString(16).padStart(6, '0')}` }} />
-                      {g.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // CONTROLS
+  // CONTROLS OVERVIEW
   if (hud.screen === 'controls') {
     return (
       <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-30 bg-[#0b0f14]/84 flex items-center justify-center p-4 safe-pad overflow-auto">
@@ -1550,7 +2075,7 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-display font-extrabold text-3xl tracking-wider">{t.controls}</h2>
             <button onClick={() => engine.goBackFromSubmenu()} className="gd-btn gd-btn-secondary px-3 py-1.5 text-xs">
-              <ChevronLeft size={14} /> {t.back}
+              <ChevronLeft size={14} className={isRtl ? 'rotate-180' : ''} /> {t.back}
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
@@ -1585,7 +2110,7 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
     );
   }
 
-  // SETTINGS
+  // SETTINGS — Graphics (Low/Med/High), Audio, Controls, Language (Arabic RTL / English LTR)
   if (hud.screen === 'settings') {
     const SliderRow = ({
       label,
@@ -1616,136 +2141,237 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
             onChange={(e) => onChange(parseFloat(e.target.value))}
             className="gd-range flex-1"
           />
-          <span className="font-mono-tab w-10 text-right text-[#eef4f8]">{fmt || value.toFixed(2)}</span>
+          <span className="font-mono-tab w-11 text-end text-[#eef4f8]">{fmt || value.toFixed(2)}</span>
         </div>
       </label>
     );
 
     const ToggleRow = ({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) => (
-      <button onClick={onToggle} className="flex items-center justify-between text-xs py-1 cursor-pointer">
+      <button type="button" onClick={onToggle} className="w-full flex items-center justify-between text-xs py-1.5 cursor-pointer">
         <span className="text-[#93a3b5]">{label}</span>
         <span className={`font-mono-tab font-bold ${checked ? 'text-[#22d3ee]' : 'text-white/40'}`}>
-          {checked ? 'ON' : 'OFF'}
+          {checked ? (isRtl ? 'مفعل' : 'ON') : isRtl ? 'معطل' : 'OFF'}
         </span>
       </button>
     );
 
+    const activeQuality = settings.qualityTier === 'ultra' ? 'high' : settings.qualityTier;
+
     return (
       <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-30 bg-[#0b0f14]/86 flex items-center justify-center p-4 safe-pad overflow-auto">
-        <div className="gd-panel w-full max-w-4xl p-5 sm:p-6 max-h-[92vh] overflow-auto">
-          <div className="flex items-center justify-between mb-4">
+        <div className="gd-panel w-full max-w-3xl p-5 sm:p-6 max-h-[92vh] overflow-auto space-y-4">
+          <div className="flex items-center justify-between">
             <h2 className="font-display font-extrabold text-3xl tracking-wider">{t.settings}</h2>
             <button onClick={() => engine.goBackFromSubmenu()} className="gd-btn gd-btn-secondary px-3 py-1.5 text-xs">
-              <ChevronLeft size={14} /> {t.back}
+              <ChevronLeft size={14} className={isRtl ? 'rotate-180' : ''} /> {t.back}
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-display font-bold tracking-wider text-[#22d3ee]">AIM & CAMERA</div>
-                <div className="flex gap-1">
-                  {([
-                    { label: 'LOW', m: 0.6, t: 0.65, g: 0.7, sm: 0.35 },
-                    { label: 'MED', m: 1.0, t: 1.0, g: 1.0, sm: 0.25 },
-                    { label: 'HIGH', m: 1.45, t: 1.5, g: 1.45, sm: 0.15 },
-                    { label: 'PRO', m: 1.85, t: 1.9, g: 1.8, sm: 0.05 },
-                  ]).map((p) => (
-                    <button
-                      key={p.label}
-                      onClick={() =>
-                        engine.updateSettings({
-                          mouseSensitivity: p.m,
-                          touchSensitivity: p.t,
-                          gamepadSensitivity: p.g,
-                          lookSmoothing: p.sm,
-                        })
-                      }
-                      className="gd-btn gd-btn-secondary px-2 py-0.5 text-[10px]"
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <SliderRow label="Mouse Sens" value={settings.mouseSensitivity} min={0.15} max={2.5} step={0.01} onChange={(v) => engine.updateSettings({ mouseSensitivity: v })} />
-              <SliderRow label="Touch Sens" value={settings.touchSensitivity} min={0.2} max={2.5} step={0.01} onChange={(v) => engine.updateSettings({ touchSensitivity: v })} />
-              <SliderRow label="Gamepad Sens" value={settings.gamepadSensitivity} min={0.2} max={2.5} step={0.01} onChange={(v) => engine.updateSettings({ gamepadSensitivity: v })} />
-              <SliderRow label={t.smoothing} value={settings.lookSmoothing ?? 0.25} min={0} max={0.85} step={0.01} onChange={(v) => engine.updateSettings({ lookSmoothing: v })} />
-              <SliderRow label="ADS Mult" value={settings.adsSensitivityMult} min={0.2} max={1.0} step={0.01} onChange={(v) => engine.updateSettings({ adsSensitivityMult: v })} />
-              <SliderRow label="FOV" value={settings.fov} min={60} max={105} step={1} fmt={`${Math.round(settings.fov)}°`} onChange={(v) => engine.updateSettings({ fov: v })} />
-              <SliderRow label="Aim Assist" value={settings.aimAssistStrength} min={0} max={1} step={0.01} onChange={(v) => engine.updateSettings({ aimAssistStrength: v })} />
-              <SliderRow label="Master Vol" value={settings.masterVolume} min={0} max={1} step={0.02} onChange={(v) => engine.updateSettings({ masterVolume: v })} />
-              <SliderRow label="SFX Vol" value={settings.sfxVolume} min={0} max={1} step={0.02} onChange={(v) => engine.updateSettings({ sfxVolume: v })} />
-              <SliderRow label="Music Vol" value={settings.musicVolume} min={0} max={1} step={0.02} onChange={(v) => engine.updateSettings({ musicVolume: v })} />
-            </div>
+          <div className="grid grid-cols-4 gap-1.5 border-b border-white/10 pb-3">
+            {([
+              { id: 'graphics', label: t.graphics },
+              { id: 'audio', label: t.audio },
+              { id: 'controls', label: t.controls },
+              { id: 'language', label: t.language },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSettingsTab(tab.id)}
+                className={`gd-btn py-2 text-xs ${settingsTab === tab.id ? 'gd-btn-cyan' : 'gd-btn-secondary'}`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
-            <div className="space-y-2">
-              <div className="text-xs font-display font-bold tracking-wider text-[#22d3ee]">ACCESSIBILITY & QUALITY</div>
+          {settingsTab === 'graphics' && (
+            <div className="space-y-3">
               <div className="flex items-center justify-between text-xs py-1">
-                <span className="text-[#93a3b5]">Quality Tier</span>
-                <div className="flex gap-1">
+                <span className="text-[#93a3b5]">{t.graphics}</span>
+                <div className="flex gap-1.5">
                   {(['low', 'medium', 'high'] as const).map((q) => (
                     <button
                       key={q}
+                      type="button"
                       onClick={() => engine.updateSettings({ qualityTier: q })}
-                      className={`gd-btn px-2.5 py-1 text-[10px] ${settings.qualityTier === q ? 'gd-btn-cyan' : 'gd-btn-secondary'}`}
+                      className={`gd-btn px-3.5 py-1.5 text-xs ${activeQuality === q ? 'gd-btn-cyan' : 'gd-btn-secondary'}`}
                     >
-                      {q}
+                      {t[q]}
                     </button>
                   ))}
                 </div>
               </div>
-              <div className="flex items-center justify-between text-xs py-1">
-                <span className="text-[#93a3b5]">Language</span>
-                <div className="flex gap-1">
-                  {(['en', 'ar'] as const).map((lng) => (
-                    <button
-                      key={lng}
-                      onClick={() => engine.updateSettings({ language: lng })}
-                      className={`gd-btn px-2.5 py-1 text-[10px] ${settings.language === lng ? 'gd-btn-cyan' : 'gd-btn-secondary'}`}
-                    >
-                      {lng === 'en' ? 'EN' : 'AR'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <ToggleRow label="Invert Y" checked={settings.invertY} onToggle={() => engine.updateSettings({ invertY: !settings.invertY })} />
-              <ToggleRow label="Reduce Camera Motion" checked={settings.reduceCameraMotion} onToggle={() => engine.updateSettings({ reduceCameraMotion: !settings.reduceCameraMotion })} />
-              <ToggleRow label="Auto-Fire On Target" checked={settings.autoFireOnTarget} onToggle={() => engine.updateSettings({ autoFireOnTarget: !settings.autoFireOnTarget })} />
-              <ToggleRow label="Left-Handed Touch" checked={settings.leftHandedTouch} onToggle={() => engine.updateSettings({ leftHandedTouch: !settings.leftHandedTouch })} />
-              <ToggleRow label="Colour-Blind Safe" checked={settings.colorBlindSafe} onToggle={() => engine.updateSettings({ colorBlindSafe: !settings.colorBlindSafe })} />
-              <ToggleRow label="Battery Saver (30fps)" checked={settings.batterySaver} onToggle={() => engine.updateSettings({ batterySaver: !settings.batterySaver })} />
+              <SliderRow
+                label="FOV"
+                value={settings.fov}
+                min={60}
+                max={105}
+                step={1}
+                fmt={`${Math.round(settings.fov)}°`}
+                onChange={(v) => engine.updateSettings({ fov: v })}
+              />
+              <ToggleRow
+                label={isRtl ? 'تقليل حركة الكاميرا' : 'Reduce Camera Motion'}
+                checked={settings.reduceCameraMotion}
+                onToggle={() => engine.updateSettings({ reduceCameraMotion: !settings.reduceCameraMotion })}
+              />
+              <ToggleRow
+                label={isRtl ? 'توفير البطارية (30fps)' : 'Battery Saver (30fps)'}
+                checked={settings.batterySaver}
+                onToggle={() => engine.updateSettings({ batterySaver: !settings.batterySaver })}
+              />
+              <ToggleRow
+                label={isRtl ? 'ألوان متوافقة لعمى الألوان' : 'Colour-Blind Safe'}
+                checked={settings.colorBlindSafe}
+                onToggle={() => engine.updateSettings({ colorBlindSafe: !settings.colorBlindSafe })}
+              />
+            </div>
+          )}
 
-              <div className="pt-2 space-y-2 border-t border-white/10">
-                <div className="text-xs font-display font-bold tracking-wider text-[#22d3ee]">{t.gyro} & {t.callsign}</div>
-                <label className="flex items-center justify-between gap-3 text-xs">
-                  <span className="text-[#93a3b5]">{t.callsign}</span>
-                  <input
-                    type="text"
-                    maxLength={14}
-                    value={settings.playerName}
-                    onChange={(e) => engine.updateSettings({ playerName: e.target.value })}
-                    className="w-44 bg-[#0b0f14] border border-white/25 px-2.5 py-1 text-xs font-mono-tab text-[#eef4f8]"
-                  />
-                </label>
-                <ToggleRow
-                  label={t.gyroEnable}
-                  checked={settings.gyroEnabled}
-                  onToggle={() => {
-                    void engine.toggleGyro();
+          {settingsTab === 'audio' && (
+            <div className="space-y-3">
+              <ToggleRow
+                label={isRtl ? 'كتم كل الأصوات' : 'Mute All Audio'}
+                checked={settings.muted}
+                onToggle={() => engine.updateSettings({ muted: !settings.muted })}
+              />
+              <SliderRow
+                label={isRtl ? 'الصوت الرئيسي' : 'Master Volume'}
+                value={settings.masterVolume}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) => engine.updateSettings({ masterVolume: v })}
+              />
+              <SliderRow
+                label={isRtl ? 'المؤثرات الصوتية' : 'SFX Volume'}
+                value={settings.sfxVolume}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) => engine.updateSettings({ sfxVolume: v })}
+              />
+              <SliderRow
+                label={isRtl ? 'الموسيقى' : 'Music Volume'}
+                value={settings.musicVolume}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) => engine.updateSettings({ musicVolume: v })}
+              />
+            </div>
+          )}
+
+          {settingsTab === 'controls' && (
+            <div className="space-y-2.5">
+              <SliderRow
+                label={isRtl ? 'حساسية الماوس' : 'Mouse Sensitivity'}
+                value={settings.mouseSensitivity}
+                min={0.15}
+                max={2.5}
+                step={0.01}
+                onChange={(v) => engine.updateSettings({ mouseSensitivity: v })}
+              />
+              <SliderRow
+                label={isRtl ? 'حساسية اللمس' : 'Touch Sensitivity'}
+                value={settings.touchSensitivity}
+                min={0.2}
+                max={2.5}
+                step={0.01}
+                onChange={(v) => engine.updateSettings({ touchSensitivity: v })}
+              />
+              <SliderRow
+                label={t.smoothing}
+                value={settings.lookSmoothing ?? 0.25}
+                min={0}
+                max={0.85}
+                step={0.01}
+                onChange={(v) => engine.updateSettings({ lookSmoothing: v })}
+              />
+              <SliderRow
+                label={isRtl ? 'حساسية التصويب (ADS)' : 'ADS Multiplier'}
+                value={settings.adsSensitivityMult}
+                min={0.2}
+                max={1.0}
+                step={0.01}
+                onChange={(v) => engine.updateSettings({ adsSensitivityMult: v })}
+              />
+              <SliderRow
+                label={isRtl ? 'مساعدة التصويب' : 'Aim Assist'}
+                value={settings.aimAssistStrength}
+                min={0}
+                max={1}
+                step={0.01}
+                onChange={(v) => engine.updateSettings({ aimAssistStrength: v })}
+              />
+              <ToggleRow
+                label={isRtl ? 'عكس المحور الرأسي (Y)' : 'Invert Y'}
+                checked={settings.invertY}
+                onToggle={() => engine.updateSettings({ invertY: !settings.invertY })}
+              />
+              <ToggleRow
+                label={t.gyroEnable}
+                checked={settings.gyroEnabled}
+                onToggle={() => {
+                  void engine.toggleGyro();
+                }}
+              />
+              <div className="pt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftLayout(layout.map((b) => ({ ...b })));
+                    engine.setScreen('touch_editor');
                   }}
-                />
-                <SliderRow label={t.gyroSens} value={settings.gyroSensitivity} min={0.25} max={2.5} step={0.05} onChange={(v) => engine.updateSettings({ gyroSensitivity: v })} />
-                <ToggleRow label={t.gyroAdsOnly} checked={settings.gyroAdsOnly} onToggle={() => engine.updateSettings({ gyroAdsOnly: !settings.gyroAdsOnly })} />
-              </div>
-
-              <div className="pt-2 space-y-2 border-t border-white/10">
-                <SliderRow label="Touch Size" value={settings.buttonScale} min={0.8} max={1.35} step={0.05} onChange={(v) => engine.updateSettings({ buttonScale: v })} />
-                <SliderRow label="Touch Opacity" value={settings.buttonOpacity} min={0.35} max={1} step={0.05} onChange={(v) => engine.updateSettings({ buttonOpacity: v })} />
+                  className="gd-btn gd-btn-cyan px-4 py-2 text-xs"
+                >
+                  {t.touchLayout}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engine.setScreen('controls')}
+                  className="gd-btn gd-btn-secondary px-4 py-2 text-xs"
+                >
+                  {t.controls}
+                </button>
               </div>
             </div>
-          </div>
+          )}
+
+          {settingsTab === 'language' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs py-2">
+                <span className="text-[#93a3b5]">{t.language}</span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => engine.updateSettings({ language: 'en' })}
+                    className={`gd-btn px-4 py-2 text-xs ${settings.language === 'en' ? 'gd-btn-cyan' : 'gd-btn-secondary'}`}
+                  >
+                    English (LTR)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engine.updateSettings({ language: 'ar' })}
+                    className={`gd-btn px-4 py-2 text-xs ${settings.language === 'ar' ? 'gd-btn-cyan' : 'gd-btn-secondary'}`}
+                  >
+                    العربية (RTL)
+                  </button>
+                </div>
+              </div>
+              <label className="flex items-center justify-between gap-3 text-xs pt-2 border-t border-white/10">
+                <span className="text-[#93a3b5]">{t.callsign}</span>
+                <input
+                  type="text"
+                  maxLength={14}
+                  value={settings.playerName}
+                  onChange={(e) => engine.updateSettings({ playerName: e.target.value })}
+                  className="w-48 bg-[#0b0f14] border border-white/25 px-2.5 py-1.5 text-xs font-mono-tab text-[#eef4f8]"
+                />
+              </label>
+            </div>
+          )}
         </div>
       </div>
     );

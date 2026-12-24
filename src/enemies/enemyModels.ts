@@ -2,8 +2,12 @@ import * as THREE from 'three';
 import { EnemyPalette } from '../core/materials';
 import { EnemyType } from '../core/types';
 
+import { RiggedNpcInstance } from './riggedNpcPool';
+
 export interface EnemyVisual {
   root: THREE.Group;
+  proceduralBody?: THREE.Group;
+  rigged?: RiggedNpcInstance;
   upperBody?: THREE.Object3D;
   leftLeg?: THREE.Object3D;
   rightLeg?: THREE.Object3D;
@@ -28,6 +32,8 @@ export function buildEnemyVisual(type: EnemyType, pal: EnemyPalette): EnemyVisua
   if (type === 'trooper' || type === 'rusher' || type === 'gunner') {
     const scale = type === 'gunner' ? 1.15 : type === 'rusher' ? 0.96 : 1.0;
     const bulk = type === 'gunner' ? 1.32 : type === 'rusher' ? 0.88 : 1.0;
+    const proceduralBody = new THREE.Group();
+    root.add(proceduralBody);
 
     // Legs with knee guards and combat boots
     const legGeo = new THREE.BoxGeometry(0.22 * bulk, 0.78, 0.24 * bulk);
@@ -50,12 +56,12 @@ export function buildEnemyVisual(type: EnemyType, pal: EnemyPalette): EnemyVisua
     const rb = new THREE.Mesh(bootGeo, pal.metal);
     rb.position.set(0, -0.32, 0.05);
     rightLeg.add(rk, rb);
-    root.add(leftLeg, rightLeg);
+    proceduralBody.add(leftLeg, rightLeg);
 
     // Upper body pivot for aim turn
     const upper = new THREE.Group();
     upper.position.set(0, 0.82, 0);
-    root.add(upper);
+    proceduralBody.add(upper);
 
     // Torso / layered ballistic chest rig + utility belt
     const torso = new THREE.Mesh(
@@ -151,19 +157,19 @@ export function buildEnemyVisual(type: EnemyType, pal: EnemyPalette): EnemyVisua
     gun.add(mag, muzzle, sight);
     upper.add(gun);
 
-    // Sweeping laser telegraph for Gunner
+    // Sweeping laser telegraph for Gunner (attached to root so it stays visible with rigged mesh)
     let laserLine: THREE.Line | undefined;
     if (type === 'gunner') {
       const lGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0.26 * bulk, 0.36, 0.8),
-        new THREE.Vector3(0, 0.2, 34),
+        new THREE.Vector3(0.26 * bulk, 1.18, 0.8),
+        new THREE.Vector3(0, 1.02, 34),
       ]);
       laserLine = new THREE.Line(
         lGeo,
         new THREE.LineBasicMaterial({ color: 0xe52d3c, transparent: true, opacity: 0.75 })
       );
       laserLine.visible = false;
-      upper.add(laserLine);
+      root.add(laserLine);
     }
 
     // Rusher hood crest accent
@@ -176,6 +182,7 @@ export function buildEnemyVisual(type: EnemyType, pal: EnemyPalette): EnemyVisua
     root.scale.setScalar(scale);
     return {
       root,
+      proceduralBody,
       upperBody: upper,
       leftLeg,
       rightLeg,

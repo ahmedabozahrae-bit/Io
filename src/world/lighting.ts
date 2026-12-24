@@ -109,6 +109,8 @@ export class LightingRig {
   private dustPositions: Float32Array;
   private searchlights: { pivot: THREE.Group; mat: THREE.MeshBasicMaterial; phase: number }[] = [];
   private envTex: THREE.Texture | null = null;
+  private envCache: Partial<Record<LightingState, THREE.Texture>> = {};
+  private pmremRenderer: THREE.WebGLRenderer;
   private sceneRef: THREE.Scene;
 
   public currentState: LightingState = 'afternoon';
@@ -118,6 +120,7 @@ export class LightingRig {
   private blendDuration = 1;
   private currentExposure = PRESETS.afternoon.exposure;
   private currentNight = PRESETS.afternoon.nightFactor;
+  private indoorMode = false;
 
   // Cloud scroll offset integrated by wind speed so changes never jump
   private cloudOffsetX = 0;
@@ -144,65 +147,11 @@ export class LightingRig {
     shadowSize: number
   ) {
     this.sceneRef = scene;
+    this.pmremRenderer = renderer;
 
-    // Procedural sunlit desert sandstone PMREM environment (eliminates sterile indoor white reflections!)
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0xcab28f);
-    const skyGeo = new THREE.SphereGeometry(28, 24, 16);
-    const skyDomeMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      uniforms: {
-        uTop: { value: new THREE.Color(0x6d93b5) },
-        uMid: { value: new THREE.Color(0xe9d2ad) },
-        uBot: { value: new THREE.Color(0x8e6f4c) },
-      },
-      vertexShader: `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uTop;
-        uniform vec3 uMid;
-        uniform vec3 uBot;
-        varying vec3 vDir;
-        void main() {
-          float y = vDir.y;
-          vec3 col = y >= 0.0
-            ? mix(uMid, uTop, pow(y, 0.58))
-            : mix(uMid, uBot, pow(-y, 0.45));
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    envScene.add(new THREE.Mesh(skyGeo, skyDomeMat));
-    // Warm HDR-bright solar disc for realistic steel/rib/rivet specular glints
-    const sunDiscMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 3.6, 2.4) });
-    const sunCard = new THREE.Mesh(new THREE.SphereGeometry(3.2, 12, 10), sunDiscMat);
-    sunCard.position.set(14, 11, 10);
-    envScene.add(sunCard);
-    // Warm sandstone courtyard bounce cards so undersides reflect sandy daylight
-    const wallCardMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.45, 1.18, 0.85) });
-    const wallCardA = new THREE.Mesh(new THREE.PlaneGeometry(18, 8), wallCardMat);
-    wallCardA.position.set(-14, 2, 0);
-    wallCardA.lookAt(0, 2, 0);
-    envScene.add(wallCardA);
-    const wallCardB = new THREE.Mesh(new THREE.PlaneGeometry(18, 8), wallCardMat);
-    wallCardB.position.set(0, 2, -16);
-    wallCardB.lookAt(0, 2, 0);
-    envScene.add(wallCardB);
-    this.envTex = pmrem.fromScene(envScene, 0.045).texture;
+    // Build and cache sunlit/dusk/night/storm desert PMREM environments so weapon & character reflections stay physically matched
+    this.envTex = this.getOrBuildEnv('afternoon');
     scene.environment = this.envTex;
-    skyGeo.dispose();
-    skyDomeMat.dispose();
-    sunCard.geometry.dispose();
-    sunDiscMat.dispose();
-    wallCardA.geometry.dispose();
-    wallCardMat.dispose();
-    pmrem.dispose();
 
     // High-detail procedural volumetric multi-layer sky & animated FBM cloud shader
     this.skyMat = new THREE.ShaderMaterial({
@@ -406,6 +355,7 @@ export class LightingRig {
     this.sunLight.shadow.camera.bottom = -56;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.radius = 2.0;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
@@ -476,6 +426,75 @@ export class LightingRig {
     }
   }
 
+  private getOrBuildEnv(state: LightingState): THREE.Texture {
+    const cached = this.envCache[state];
+    if (cached) return cached;
+
+    const p = PRESETS[state];
+    const pmrem = new THREE.PMREMGenerator(this.pmremRenderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(p.fogColor);
+    const skyGeo = new THREE.SphereGeometry(28, 20, 14);
+    const skyDomeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        uTop: { value: new THREE.Color(p.skyTop) },
+        uMid: { value: new THREE.Color(p.skyHorizon) },
+        uBot: { value: new THREE.Color(p.hemiGround) },
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTop;
+        uniform vec3 uMid;
+        uniform vec3 uBot;
+        varying vec3 vDir;
+        void main() {
+          float y = vDir.y;
+          vec3 col = y >= 0.0
+            ? mix(uMid, uTop, pow(y, 0.58))
+            : mix(uMid, uBot, pow(-y, 0.45));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    envScene.add(new THREE.Mesh(skyGeo, skyDomeMat));
+
+    const sunCol = new THREE.Color(p.sunColor).multiplyScalar(Math.max(1.2, p.sunIntensity * 1.35));
+    const sunDiscMat = new THREE.MeshBasicMaterial({ color: sunCol });
+    const sunCard = new THREE.Mesh(new THREE.SphereGeometry(3.2, 10, 8), sunDiscMat);
+    const sp = new THREE.Vector3(...p.sunPos).normalize().multiplyScalar(18);
+    sunCard.position.copy(sp);
+    envScene.add(sunCard);
+
+    const bounceCol = new THREE.Color(p.hemiGround).multiplyScalar(1.35);
+    const wallCardMat = new THREE.MeshBasicMaterial({ color: bounceCol });
+    const wallCardA = new THREE.Mesh(new THREE.PlaneGeometry(18, 8), wallCardMat);
+    wallCardA.position.set(-14, 2, 0);
+    wallCardA.lookAt(0, 2, 0);
+    envScene.add(wallCardA);
+    const wallCardB = new THREE.Mesh(new THREE.PlaneGeometry(18, 8), wallCardMat);
+    wallCardB.position.set(0, 2, -16);
+    wallCardB.lookAt(0, 2, 0);
+    envScene.add(wallCardB);
+
+    const tex = pmrem.fromScene(envScene, 0.045).texture;
+    this.envCache[state] = tex;
+    skyGeo.dispose();
+    skyDomeMat.dispose();
+    sunCard.geometry.dispose();
+    sunDiscMat.dispose();
+    wallCardA.geometry.dispose();
+    wallCardMat.dispose();
+    pmrem.dispose();
+    return tex;
+  }
+
   public setLightingState(name: LightingState, seconds = 2.0): void {
     if (name === this.currentState && seconds > 0) return;
     this.fromPreset = this.snapshotCurrent();
@@ -483,6 +502,8 @@ export class LightingRig {
     this.currentState = name;
     this.blendDuration = Math.max(0.05, seconds);
     this.blendT = seconds <= 0 ? 1 : 0;
+    this.envTex = this.getOrBuildEnv(name);
+    this.sceneRef.environment = this.envTex;
   }
 
   private snapshotCurrent(): LightingPreset {
@@ -512,6 +533,32 @@ export class LightingRig {
     target.copy(this._cA).lerp(this._cB, t);
   }
 
+  public setIndoorMode(indoor: boolean): void {
+    if (this.indoorMode === indoor) return;
+    this.indoorMode = indoor;
+    this.skyMesh.visible = !indoor;
+    this.sunLight.visible = !indoor;
+    this.hemiLight.visible = !indoor;
+    this.dustPoints.visible = !indoor;
+    for (const s of this.searchlights) {
+      if (indoor) s.pivot.visible = false;
+    }
+    if (indoor) {
+      this.fog.color.setHex(0x10151c);
+      this.fog.density = 0.022;
+      if (this.sceneRef.background instanceof THREE.Color) {
+        this.sceneRef.background.setHex(0x10151c);
+      }
+    } else {
+      const p = this.toPreset;
+      this.fog.color.setHex(p.fogColor);
+      this.fog.density = p.fogDensity;
+      if (this.sceneRef.background instanceof THREE.Color) {
+        this.sceneRef.background.setHex(p.fogColor);
+      }
+    }
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -520,6 +567,10 @@ export class LightingRig {
     camX = 0,
     camZ = 0
   ): void {
+    if (this.indoorMode) {
+      renderer.toneMappingExposure = 1.12;
+      return;
+    }
     if (this.blendT < 1) {
       this.blendT = Math.min(1, this.blendT + dt / this.blendDuration);
     }
@@ -636,7 +687,11 @@ export class LightingRig {
   }
 
   public dispose(): void {
-    this.envTex?.dispose();
+    for (const tex of Object.values(this.envCache)) {
+      tex?.dispose();
+    }
+    this.envCache = {};
+    this.envTex = null;
     this.skyMesh.geometry.dispose();
     this.skyMat.dispose();
     this.dustPoints.geometry.dispose();

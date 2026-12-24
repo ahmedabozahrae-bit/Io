@@ -185,7 +185,22 @@ export class ViewModelRig {
   private heldMag: THREE.Mesh;
   private heldShell: THREE.Group;
   private grenadeMesh: THREE.Group;
-  private muzzleFlash: THREE.Mesh;
+  private muzzleFlash: THREE.Group;
+  private muzzleLight: THREE.PointLight;
+  private shellPool: {
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    life: number;
+    active: boolean;
+  }[] = [];
+  private shellCursor = 0;
+  private barrelHeat = 0;
+  private barrelHeatUniform = { value: 0 };
   private flashTimer = 0;
 
   private weapons: Record<WeaponId, WeaponRig>;
@@ -206,7 +221,7 @@ export class ViewModelRig {
   private fingerlessMat: THREE.MeshPhysicalMaterial;
   private gloveCuffMat: THREE.MeshStandardMaterial;
   private gloveCrestMat: THREE.MeshStandardMaterial;
-  private steelMat: THREE.MeshStandardMaterial;
+  private steelMat: THREE.MeshPhysicalMaterial;
   private opticGlassMat: THREE.MeshPhysicalMaterial;
   private skinMat: THREE.MeshPhysicalMaterial;
   private skinCreaseMat: THREE.MeshStandardMaterial;
@@ -306,10 +321,45 @@ export class ViewModelRig {
       roughness: 0.54,
       metalness: 0.06,
     });
-    this.primaryMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.36, metalness: 0.78 });
+    this.primaryMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.34,
+      metalness: 0.8,
+      anisotropy: 0.72,
+      anisotropyRotation: 0.15,
+      clearcoat: 0.14,
+      clearcoatRoughness: 0.36,
+    });
     this.secondaryMat = new THREE.MeshStandardMaterial({ color: 0x242220, roughness: 0.4, metalness: 0.72 });
     this.accentMat = new THREE.MeshStandardMaterial({ color: 0x5c5750, roughness: 0.3, metalness: 0.82 });
-    this.steelMat = new THREE.MeshStandardMaterial({ color: 0x7c7872, roughness: 0.24, metalness: 0.92 });
+    this.steelMat = new THREE.MeshPhysicalMaterial({
+      color: 0x7c7872,
+      roughness: 0.22,
+      metalness: 0.94,
+      anisotropy: 0.85,
+      anisotropyRotation: 0.0,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.26,
+    });
+    this.steelMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uBarrelHeat = this.barrelHeatUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vBarrelLocalPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBarrelLocalPos = position;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uBarrelHeat;\nvarying vec3 vBarrelLocalPos;')
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           float muzzleMask = smoothstep(-0.18, -0.58, vBarrelLocalPos.z);
+           float carbonSoot = muzzleMask * 0.22;
+           diffuseColor.rgb *= (1.0 - carbonSoot);
+           float heat = clamp(uBarrelHeat * muzzleMask, 0.0, 1.0);
+           vec3 heatGlow = mix(vec3(0.35, 0.25, 0.72), vec3(1.55, 0.48, 0.08), smoothstep(0.15, 0.85, heat));
+           totalEmissiveRadiance += heatGlow * heat * 0.75;`
+        );
+    };
+    this.steelMat.customProgramCacheKey = () => 'gunmetal_barrel_heat_v1';
     this.sleeveMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.navyShirtMaps.map,
@@ -390,11 +440,13 @@ export class ViewModelRig {
       bumpMap: armSkinMaps.bumpMap,
       bumpScale: 0.011,
       roughnessMap: armSkinMaps.roughnessMap,
-      roughness: 0.52,
+      roughness: 0.5,
       metalness: 0.02,
-      sheen: 0.42,
-      sheenRoughness: 0.58,
+      sheen: 0.48,
+      sheenRoughness: 0.54,
       sheenColor: new THREE.Color(0xffdac0),
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.44,
       emissive: 0x3a1c0e,
       emissiveIntensity: 0.055,
       envMapIntensity: 1.05,
@@ -496,18 +548,55 @@ export class ViewModelRig {
     this.grenadeMesh.visible = false;
     this.leftHand.wrist.add(this.grenadeMesh);
 
-    // Muzzle flash star cluster
-    const flashGeo = new THREE.OctahedronGeometry(0.072, 0);
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xfff1c4,
+    // Multi-layer volumetric star muzzle flash + dynamic local muzzle light (zero shadows)
+    this.muzzleFlash = new THREE.Group();
+    const flashCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xfff8dc,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.muzzleFlash = new THREE.Mesh(flashGeo, flashMat);
+    const flashPlumeMat = new THREE.MeshBasicMaterial({
+      color: 0xffa63b,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), flashCoreMat);
+    const finGeo = new THREE.ConeGeometry(0.028, 0.14, 4);
+    finGeo.rotateX(-Math.PI / 2);
+    const plumeFwd = new THREE.Mesh(finGeo, flashPlumeMat);
+    plumeFwd.position.z = -0.055;
+    const crossA = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.042), flashPlumeMat);
+    const crossB = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.042), flashPlumeMat);
+    crossB.rotation.z = Math.PI / 2;
+    const crossC = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.036), flashCoreMat);
+    crossC.rotation.z = Math.PI / 4;
+    this.muzzleFlash.add(core, plumeFwd, crossA, crossB, crossC);
     this.muzzleFlash.visible = false;
     this.recoilPivot.add(this.muzzleFlash);
+
+    this.muzzleLight = new THREE.PointLight(0xffb454, 0, 6.5, 2.0);
+    this.recoilPivot.add(this.muzzleLight);
+
+    // Pooled physical brass shell casings ejected on fire (zero GC in loop)
+    const casingGeo = new THREE.CylinderGeometry(0.0046, 0.0052, 0.024, 8);
+    casingGeo.rotateX(Math.PI / 2);
+    const casingMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd9ad4e,
+      roughness: 0.24,
+      metalness: 0.94,
+      clearcoat: 0.25,
+    });
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(casingGeo, casingMat);
+      m.visible = false;
+      this.swayPivot.add(m);
+      this.shellPool.push({ mesh: m, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, life: 0, active: false });
+    }
 
     // Build all 5 enriched weapon rigs
     this.weapons = {
@@ -1974,8 +2063,29 @@ export class ViewModelRig {
     this.muzzleFlash.position.copy(rig.muzzle.position);
     this.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
     const s = this.activeId === 'breaker12' ? 1.55 : this.activeId === 'skylance' ? 1.85 : 1.0;
-    this.muzzleFlash.scale.set(s, s, s * 1.4);
+    this.muzzleFlash.scale.set(s, s, s * 1.45);
     this.muzzleFlash.visible = true;
+    this.muzzleLight.position.copy(rig.muzzle.position);
+    this.muzzleLight.intensity = this.activeId === 'skylance' ? 4.2 : this.activeId === 'breaker12' ? 3.5 : 2.6;
+    this.barrelHeat = Math.min(1.0, this.barrelHeat + (this.activeId === 'vx9' ? 0.12 : 0.22));
+    this.barrelHeatUniform.value = this.barrelHeat;
+
+    // Eject spinning brass shell casing from right receiver port (skip rocket launcher)
+    if (this.activeId !== 'skylance' && this.shellPool.length > 0) {
+      const sh = this.shellPool[this.shellCursor % this.shellPool.length];
+      this.shellCursor++;
+      sh.active = true;
+      sh.life = 0.55;
+      sh.mesh.position.set(0.028, 0.018, rig.boltRestZ - 0.02);
+      sh.mesh.rotation.set(Math.random(), Math.random(), Math.random());
+      sh.vx = 1.05 + Math.random() * 0.45;
+      sh.vy = 0.85 + Math.random() * 0.45;
+      sh.vz = 0.15 + (Math.random() - 0.5) * 0.25;
+      sh.rx = 16 + Math.random() * 14;
+      sh.ry = 12 + Math.random() * 12;
+      sh.rz = 18 + Math.random() * 14;
+      sh.mesh.visible = true;
+    }
   }
 
   public startReload(empty: boolean, shellByShell: boolean): void {
@@ -2127,7 +2237,32 @@ export class ViewModelRig {
 
     if (this.flashTimer > 0) {
       this.flashTimer -= dt;
-      if (this.flashTimer <= 0) this.muzzleFlash.visible = false;
+      this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 62);
+      if (this.flashTimer <= 0) {
+        this.muzzleFlash.visible = false;
+        this.muzzleLight.intensity = 0;
+      }
+    }
+    if (this.barrelHeat > 0) {
+      this.barrelHeat = Math.max(0, this.barrelHeat - dt * 0.22);
+      this.barrelHeatUniform.value = this.barrelHeat;
+    }
+    for (let i = 0; i < this.shellPool.length; i++) {
+      const sh = this.shellPool[i];
+      if (!sh.active) continue;
+      sh.life -= dt;
+      if (sh.life <= 0) {
+        sh.active = false;
+        sh.mesh.visible = false;
+        continue;
+      }
+      sh.vy -= 9.8 * dt;
+      sh.mesh.position.x += sh.vx * dt;
+      sh.mesh.position.y += sh.vy * dt;
+      sh.mesh.position.z += sh.vz * dt;
+      sh.mesh.rotation.x += sh.rx * dt;
+      sh.mesh.rotation.y += sh.ry * dt;
+      sh.mesh.rotation.z += sh.rz * dt;
     }
 
     const bobScale = (opts.reduceMotion ? 0.15 : 1 - this.adsBlend * 0.76) * (1 - this.crouchBlend * 0.25);

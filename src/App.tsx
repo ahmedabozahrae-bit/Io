@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { GameEngine } from './core/engine';
 import { unlinkGoogleAccount } from './core/firebase';
 import { DEFAULT_SETTINGS, DEFAULT_TOUCH_LAYOUT } from './core/storage';
+import { DEFAULT_FP_DEBUG_SNAPSHOT } from './combat/fpArmsController';
+import { DEFAULT_WEAPON_CONFIGS } from './world/weaponSocketConfig';
 import { HEAT_TIERS, HudSnapshot } from './core/types';
 import { HudOverlay } from './ui/HudOverlay';
 import { Menus } from './ui/Menus';
@@ -96,6 +98,31 @@ const INITIAL_HUD: HudSnapshot = {
   selectedOperator: 'vex',
   selectedSkin: 'standard',
   handTier: 1,
+  fpRigDebug: DEFAULT_FP_DEBUG_SNAPSHOT,
+  lobbyTab: 'lobby',
+  queueMode: 'squad',
+  selectedMap: 'iron_bastion',
+  squadSlots: [],
+  matchmakingPhase: 'idle',
+  matchmakingElapsed: 0,
+  deployProgress: 0,
+  deployTip: '',
+  hangarStats: {
+    activeModelUrl: '/assets/models/npc/soldier_base.glb',
+    hasIk: true,
+    activeClip: 'idle',
+    stance: 'low_ready',
+    aiming: false,
+    activeSocket: 'rightHand',
+    microAction: 'none',
+    footContactY: 0,
+    crewCount: 1,
+    cameraView: 'lobby',
+    showSkeleton: false,
+    showIkGizmos: false,
+    loadedWeaponGlbs: { assault_rifle: false, sniper_rifle: false, pistol: false },
+    currentOffset: DEFAULT_WEAPON_CONFIGS.vx9.poses.low_ready,
+  },
 };
 
 export default function App() {
@@ -135,6 +162,13 @@ export default function App() {
             onLockAim={() => engine.input.requestPointerLock()}
             onHandFlex={() => engine.triggerHandFlex()}
             onCycleHandTier={() => engine.cycleHandTier()}
+            onToggleFpRigDebug={() => engine.toggleFpRigDebug()}
+            onSelectFpClip={(clipId) => engine.setFpRigClip(clipId)}
+            onSelectFpTimeScale={(scale) => engine.setFpRigTimeScale(scale)}
+            onToggleFpPaused={(paused) => engine.setFpRigPaused(paused)}
+            onStepFpFrame={() => engine.stepFpRigFrame()}
+            onToggleFpSkeleton={(show) => engine.setFpRigShowSkeleton(show)}
+            onToggleFpIkBlend={(blend) => engine.setFpRigIkBlend(blend)}
           />
           <TouchControls
             engine={engine}

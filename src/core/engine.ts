@@ -2,9 +2,14 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { CinematicGradeShader } from './postProcessing';
 import { AudioEngine } from '../audio/audioEngine';
 import { FxPool } from '../combat/fxPool';
+import { DEFAULT_FP_DEBUG_SNAPSHOT, FpArmsController } from '../combat/fpArmsController';
+import type { FpClipId } from '../combat/fpHandClips';
 import { ViewModelRig } from '../combat/viewModel';
 import { EnemyManager } from '../enemies/enemyManager';
 import { GameDirector } from '../director/gameDirector';
@@ -13,7 +18,9 @@ import { EnvAssetPack, GameAssetLoader } from './assetLoader';
 import { createEnemyPalette, EnemyPalette } from './materials';
 import { PhysicsWorld, RayHitResult, raySphereIntersect } from './physics';
 import {
+  buildDailyMissions,
   DEFAULT_TOUCH_LAYOUT,
+  levelFromXp,
   loadProgression,
   loadSettings,
   loadTouchLayout,
@@ -24,6 +31,7 @@ import {
 } from './storage';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
 import {
+  BR_MAPS,
   DamageArc,
   DIFFICULTIES,
   Difficulty,
@@ -32,10 +40,16 @@ import {
   GloveStyleId,
   HudSnapshot,
   LightingState,
+  LobbyQueueMode,
+  LobbyTabId,
+  MapId,
+  MatchmakingPhase,
+  MockFriendDef,
   OffscreenThreat,
   ProgressionData,
   ScreenId,
   SettingsData,
+  SquadSlotMember,
   STRINGS,
   TouchButtonLayout,
   WeaponFinishId,
@@ -48,7 +62,17 @@ import { WeatherKind, WeatherSystem } from '../world/weather';
 import { NavGrid } from '../world/navigation';
 import { MultiplayerClient } from '../net/multiplayer';
 import { RemotePlayerManager } from '../net/remotePlayers';
-import { OperatorShowcase, SquadShowcaseMember } from '../world/operatorShowcase';
+import {
+  CameraDebugView,
+  HANGAR_STAGE_ORIGIN,
+  HangarShowcase,
+  RandomMicroAction,
+} from '../world/hangarShowcase';
+import {
+  DEFAULT_WEAPON_CONFIGS,
+  SocketTransformOverride,
+  WaitStanceId,
+} from '../world/weaponSocketConfig';
 import { AdaptiveResolution, detectGraphicsProfile, GraphicsProfile } from './graphics';
 import { setSkinTextureAnisotropy } from './skinTextures';
 import type { KillFeedEvent, OperatorId, RoomSnapshot, TeamId } from './types';
@@ -65,6 +89,8 @@ export class GameEngine {
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private smaaPass: SMAAPass | null = null;
+  private gradePass: ShaderPass | null = null;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private isSoftwareGl = false;
@@ -83,8 +109,9 @@ export class GameEngine {
   private airbase!: AirbaseData;
   private lighting!: LightingRig;
   private weather!: WeatherSystem;
-  private showcase!: OperatorShowcase;
+  private showcase!: HangarShowcase;
   private viewModel!: ViewModelRig;
+  private fpArms!: FpArmsController;
   private fx!: FxPool;
   private enemies!: EnemyManager;
   private director = new GameDirector();
@@ -174,6 +201,11 @@ export class GameEngine {
   private loadLabel = 'Initializing ASHFALL: ZERO...';
   private titleOrbitAngle = 0.4;
   private showcaseFocus: 'lobby' | 'operator' | 'skin' = 'lobby';
+  private lobbyTab: LobbyTabId = 'lobby';
+  private matchmakingPhase: MatchmakingPhase = 'idle';
+  private matchmakingElapsed = 0;
+  private deployProgress = 0;
+  private deployTip = '';
 
   // Online 4v4 multiplayer state
   private net!: MultiplayerClient;
@@ -196,7 +228,7 @@ export class GameEngine {
     fire: false, fireJustPressed: false, ads: false, sprint: false, crouch: false,
     jumpJustPressed: false, slideJustPressed: false, reloadJustPressed: false,
     grenadeJustPressed: false, furyJustPressed: false, swapJustPressed: false,
-    weaponSlotJustPressed: 0, pauseJustPressed: false, handFlexJustPressed: false, handTierJustPressed: false,
+    weaponSlotJustPressed: 0, pauseJustPressed: false, handFlexJustPressed: false, handTierJustPressed: false, fpRigToggleJustPressed: false,
     activeDevice: 'desktop',
   };
   private _rayOut: RayHitResult = {
@@ -275,12 +307,15 @@ export class GameEngine {
     this.nav = new NavGrid(this.physics);
 
     this.setLoad(0.76, 'Setting up sky & searchlights...');
-    const shadowSize =
-      this.settings.qualityTier === 'high'
-        ? this.gfxProfile.shadowSize
-        : this.settings.qualityTier === 'medium'
-          ? Math.min(1024, this.gfxProfile.shadowSize)
-          : 0;
+    const shadowSize = this.isSoftwareGl
+      ? 0
+      : this.settings.qualityTier === 'ultra'
+        ? Math.min(4096, Math.max(2048, this.gfxProfile.shadowSize))
+        : this.settings.qualityTier === 'high'
+          ? Math.min(2048, Math.max(1024, this.gfxProfile.shadowSize))
+          : this.settings.qualityTier === 'medium'
+            ? Math.min(1024, this.gfxProfile.shadowSize || 1024)
+            : 0;
     this.lighting = new LightingRig(this.scene, this.renderer, this.isSoftwareGl, shadowSize);
     if (!this.isSoftwareGl) {
       const w = this.container.clientWidth || window.innerWidth;
@@ -296,6 +331,12 @@ export class GameEngine {
         0.92
       );
       this.composer.addPass(this.bloomPass);
+      this.smaaPass = new SMAAPass();
+      this.smaaPass.enabled = this.settings.qualityTier === 'ultra';
+      this.composer.addPass(this.smaaPass);
+      this.gradePass = new ShaderPass(CinematicGradeShader);
+      this.gradePass.uniforms.uTexelSize.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
+      this.composer.addPass(this.gradePass);
       this.composer.addPass(new OutputPass());
     }
     this.weather = new WeatherSystem(this.scene, this.airbase.groundMaterials, {
@@ -313,12 +354,20 @@ export class GameEngine {
     );
     this.viewModel.root.visible = false;
 
-    this.showcase = new OperatorShowcase(this.scene);
+    this.fpArms = new FpArmsController(this.camera);
+    if (this.assetLoader) {
+      await this.fpArms.preload(this.assetLoader);
+    }
+
+    this.showcase = new HangarShowcase(this.scene, this.assetLoader, this.envAssets);
+    this.showcase.applyQualityTier(this.settings.qualityTier);
     this.showcase.applyLoadout(
       this.progression.selectedOperator,
       this.progression.selectedPrimary,
-      this.progression.selectedFinish
+      this.progression.selectedFinish,
+      this.progression.selectedGlove
     );
+    this.syncSquadShowcase();
 
     this.fx = new FxPool(this.scene);
     this.enemies = new EnemyManager(
@@ -333,6 +382,7 @@ export class GameEngine {
     this.enemies.onPlayerDamage = (dmg, sx, sz) => this.applyPlayerDamage(dmg, sx, sz);
     this.enemies.onEnemyKilled = (e, crit, explosive) => this.handleEnemyKilled(e, crit, explosive);
     this.enemies.onExplosionRequest = (x, y, z, r, d, fp) => this.triggerExplosion(x, y, z, r, d, fp);
+    void this.enemies.preloadRiggedNpcs();
 
     this.remotePlayers = new RemotePlayerManager(this.scene);
     this.net = new MultiplayerClient({
@@ -462,9 +512,11 @@ export class GameEngine {
     }
 
     this.setLoad(1, 'Ready');
-    this.camera.position.set(0.2, 1.5, 17.9);
-    this._curLookPos.set(0.68, 1.18, 14);
+    this.camera.position.set(0.2, 1.5, HANGAR_STAGE_ORIGIN.z + 3.6);
+    this._curLookPos.set(0, 1.05, HANGAR_STAGE_ORIGIN.z);
     this.camera.lookAt(this._curLookPos);
+    this.lighting.setIndoorMode(true);
+    this.airbase.group.visible = false;
     this.screen = this.pendingInviteCode ? 'online_lobby' : 'title';
     this.emitHud();
 
@@ -485,11 +537,13 @@ export class GameEngine {
       return;
     }
     const maxDpr =
-      this.settings.qualityTier === 'high'
-        ? (this.gfxProfile?.maxDpr ?? 2.0)
-        : this.settings.qualityTier === 'medium'
-          ? Math.min(this.gfxProfile?.maxDpr ?? 1.5, 1.5)
-          : 1.0;
+      this.settings.qualityTier === 'ultra'
+        ? Math.max(this.gfxProfile?.maxDpr ?? 2.0, 2.0)
+        : this.settings.qualityTier === 'high'
+          ? Math.min(this.gfxProfile?.maxDpr ?? 1.75, 1.75)
+          : this.settings.qualityTier === 'medium'
+            ? Math.min(this.gfxProfile?.maxDpr ?? 1.4, 1.4)
+            : 1.0;
     const nextDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.renderer.setPixelRatio(nextDpr);
     if (this.composer) {
@@ -517,6 +571,7 @@ export class GameEngine {
     this._input.swapJustPressed = false;
     this._input.weaponSlotJustPressed = 0;
     this._input.pauseJustPressed = false;
+    this._input.fpRigToggleJustPressed = false;
     this.vx = 0;
     this.vz = 0;
     this.isSliding = false;
@@ -550,7 +605,8 @@ export class GameEngine {
       this.showcase.applyLoadout(
         this.progression.selectedOperator,
         this.progression.selectedPrimary,
-        this.progression.selectedFinish
+        this.progression.selectedFinish,
+        this.progression.selectedGlove
       );
     }
     if (this.viewModel) {
@@ -571,34 +627,242 @@ export class GameEngine {
 
   private syncSquadShowcase(): void {
     if (!this.showcase) return;
-    if (!this.onlineRoom) {
-      this.showcase.setSquadMembers([]);
+    if (this.onlineRoom) {
+      const members: SquadSlotMember[] = this.onlineRoom.players
+        .filter((p) => p.id !== this.localPlayerId)
+        .slice(0, 3)
+        .map((p) => {
+          const op: OperatorId =
+            p.operator && Object.prototype.hasOwnProperty.call(OPERATORS, p.operator)
+              ? (p.operator as OperatorId)
+              : 'vex';
+          const wep: WeaponId =
+            p.weapon && Object.prototype.hasOwnProperty.call(WEAPONS, p.weapon)
+              ? (p.weapon as WeaponId)
+              : 'vx9';
+          const skin: WeaponFinishId =
+            p.skin && Object.prototype.hasOwnProperty.call(WEAPON_FINISHES, p.skin)
+              ? (p.skin as WeaponFinishId)
+              : 'standard';
+          return {
+            id: p.id,
+            callsign: p.name,
+            level: 1,
+            operator: op,
+            weapon: wep,
+            skin,
+            ready: p.ready,
+            isMock: true,
+          };
+        });
+      this.showcase.setSquadMembers(members);
       return;
     }
-    const members: SquadShowcaseMember[] = this.onlineRoom.players
-      .filter((p) => p.id !== this.localPlayerId)
-      .slice(0, 4)
-      .map((p) => {
-        const op: OperatorId =
-          p.operator && Object.prototype.hasOwnProperty.call(OPERATORS, p.operator)
-            ? (p.operator as OperatorId)
-            : 'vex';
-        const wep: WeaponId =
-          p.weapon && Object.prototype.hasOwnProperty.call(WEAPONS, p.weapon)
-            ? (p.weapon as WeaponId)
-            : 'vx9';
-        const skin: WeaponFinishId =
-          p.skin && Object.prototype.hasOwnProperty.call(WEAPON_FINISHES, p.skin)
-            ? (p.skin as WeaponFinishId)
-            : 'standard';
-        return {
-          id: p.id,
-          operator: op,
-          weapon: wep,
-          skin,
-        };
-      });
-    this.showcase.setSquadMembers(members);
+
+    const qMode = this.progression.selectedQueueMode || 'squad';
+    const maxMates = qMode === 'solo' ? 0 : qMode === 'duo' ? 1 : 3;
+    const localSquad = (this.progression.squadSlots || []).slice(0, maxMates);
+    this.showcase.setSquadMembers(localSquad);
+  }
+
+  public setLobbyTab(tab: LobbyTabId): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.lobbyTab = tab;
+    if (tab === 'inventory' || tab === 'shop') {
+      this.showcaseFocus = 'operator';
+      this.showcase?.setShopFocus('operator');
+    } else {
+      this.showcaseFocus = 'lobby';
+      this.showcase?.setShopFocus('lobby');
+      this.showcase?.resetRotation();
+      this.refreshShowcase();
+    }
+    this.emitHud();
+  }
+
+  public setQueueMode(mode: LobbyQueueMode): void {
+    this.audio.playUiClick();
+    this.progression = { ...this.progression, selectedQueueMode: mode };
+    saveProgression(this.progression);
+    this.syncSquadShowcase();
+    this.emitHud();
+  }
+
+  public setSelectedMap(mapId: MapId): void {
+    this.audio.playUiClick();
+    this.progression = { ...this.progression, selectedMap: mapId };
+    saveProgression(this.progression);
+    this.emitHud();
+  }
+
+  public inviteMockFriend(friend: MockFriendDef): { ok: boolean; reason?: string } {
+    const existing = this.progression.squadSlots || [];
+    if (existing.some((m) => m.id === friend.id)) {
+      return { ok: false, reason: 'Already in squad' };
+    }
+    if (existing.length >= 3) {
+      return { ok: false, reason: 'Squad full (4/4)' };
+    }
+    const nextSlots: SquadSlotMember[] = [
+      ...existing,
+      {
+        id: friend.id,
+        callsign: friend.callsign,
+        level: friend.level,
+        operator: friend.operator,
+        weapon: friend.weapon,
+        skin: friend.skin,
+        ready: true,
+        isMock: true,
+      },
+    ];
+    let nextQueue = this.progression.selectedQueueMode;
+    if (nextQueue === 'solo') nextQueue = 'duo';
+    if (nextSlots.length > 1) nextQueue = 'squad';
+
+    this.progression = {
+      ...this.progression,
+      squadSlots: nextSlots,
+      selectedQueueMode: nextQueue,
+    };
+    saveProgression(this.progression);
+    this.syncSquadShowcase();
+    this.audio.playPickup('armour');
+    this.emitHud();
+    return { ok: true };
+  }
+
+  public removeSquadMember(id: string): void {
+    const nextSlots = (this.progression.squadSlots || []).filter((m) => m.id !== id);
+    this.progression = { ...this.progression, squadSlots: nextSlots };
+    saveProgression(this.progression);
+    this.syncSquadShowcase();
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public toggleSquadMemberReady(id: string): void {
+    const nextSlots = (this.progression.squadSlots || []).map((m) =>
+      m.id === id ? { ...m, ready: !m.ready } : m
+    );
+    this.progression = { ...this.progression, squadSlots: nextSlots };
+    saveProgression(this.progression);
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  private markLoadoutMissionComplete(): void {
+    const nextMissions = (this.progression.missions || buildDailyMissions()).map((m) =>
+      m.id === 'm_loadout' ? { ...m, progress: Math.max(m.progress, m.target) } : m
+    );
+    this.progression = { ...this.progression, missions: nextMissions };
+  }
+
+  public equipOperator(id: OperatorId): void {
+    if (!this.progression.ownedOperators.includes(id)) return;
+    this.progression = { ...this.progression, selectedOperator: id };
+    this.markLoadoutMissionComplete();
+    saveProgression(this.progression);
+    this.refreshShowcase();
+    this.audio.playPickup('armour');
+    this.emitHud();
+  }
+
+  public equipWeapon(id: WeaponId): void {
+    this.progression = { ...this.progression, selectedPrimary: id };
+    this.markLoadoutMissionComplete();
+    saveProgression(this.progression);
+    this.refreshShowcase();
+    if (this.slots.length > 0 && this.screen !== 'playing') {
+      this.resetWeapons();
+    }
+    this.audio.playReloadClick('in');
+    this.emitHud();
+  }
+
+  public equipFinish(id: WeaponFinishId): void {
+    if (!this.progression.ownedSkins.includes(id)) return;
+    this.progression = { ...this.progression, selectedFinish: id };
+    this.markLoadoutMissionComplete();
+    saveProgression(this.progression);
+    this.refreshShowcase();
+    this.audio.playPickup('ammo');
+    this.emitHud();
+  }
+
+  public claimMission(id: string): { ok: boolean } {
+    const target = (this.progression.missions || []).find((m) => m.id === id);
+    if (!target || target.claimed || target.progress < target.target) {
+      return { ok: false };
+    }
+    const nextXp = this.progression.xp + target.rewardXp;
+    const nextLevel = levelFromXp(nextXp);
+    const nextMissions = this.progression.missions.map((m) =>
+      m.id === id ? { ...m, claimed: true } : m
+    );
+    this.progression = {
+      ...this.progression,
+      xp: nextXp,
+      level: nextLevel,
+      coins: (this.progression.coins || 0) + target.rewardCoins,
+      missions: nextMissions,
+    };
+    saveProgression(this.progression);
+    this.audio.playHeatUp();
+    this.emitHud();
+    return { ok: true };
+  }
+
+  public resetDailyMissions(): void {
+    this.progression = {
+      ...this.progression,
+      missions: buildDailyMissions(),
+      missionsDate: new Date().toISOString().slice(0, 10),
+    };
+    saveProgression(this.progression);
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public simulateMissionStep(): void {
+    const nextMissions = (this.progression.missions || buildDailyMissions()).map((m) =>
+      m.claimed ? m : { ...m, progress: m.target }
+    );
+    this.progression = { ...this.progression, missions: nextMissions };
+    saveProgression(this.progression);
+    this.audio.playPickup('ammo');
+    this.emitHud();
+  }
+
+  public startMatchmaking(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    const mapDef = BR_MAPS[this.progression.selectedMap] || BR_MAPS.iron_bastion;
+    this.matchmakingPhase = 'searching';
+    this.matchmakingElapsed = 0;
+    this.deployProgress = 0;
+    this.deployTip =
+      this.settings.language === 'ar'
+        ? `نقطة الإنزال: ${mapDef.nameAr} — استخدم القنابل والتصويب الدقيق لتعزيز النقاط.`
+        : `Drop Zone: ${mapDef.nameEn} — Use cover, ADS, and weak-point hits to build HEAT.`;
+    this.emitHud();
+  }
+
+  public cancelMatchmaking(): void {
+    this.audio.playUiClick();
+    this.matchmakingPhase = 'idle';
+    this.matchmakingElapsed = 0;
+    this.deployProgress = 0;
+    this.emitHud();
+  }
+
+  public skipMatchmakingToDeploy(): void {
+    if (this.matchmakingPhase === 'searching') {
+      this.matchmakingPhase = 'loading';
+      this.deployProgress = 0.05;
+      this.emitHud();
+    }
   }
 
   /**
@@ -617,7 +881,8 @@ export class GameEngine {
     this.showcase.applyLoadout(
       opId || this.progression.selectedOperator,
       weaponId || this.progression.selectedPrimary,
-      skinId || this.progression.selectedFinish
+      skinId || this.progression.selectedFinish,
+      this.progression.selectedGlove
     );
   }
 
@@ -632,6 +897,41 @@ export class GameEngine {
 
   public rotateShowcase(deltaRad: number): void {
     this.showcase?.rotateBy(deltaRad);
+  }
+
+  public setShowcaseStance(stance: WaitStanceId): void {
+    this.showcase?.setHeroStance(stance);
+    this.emitHud();
+  }
+
+  public setShowcaseAiming(aim: boolean): void {
+    this.showcase?.setHeroAiming(aim);
+    this.emitHud();
+  }
+
+  public triggerShowcaseAction(action: RandomMicroAction): void {
+    this.showcase?.triggerHeroMicroAction(action);
+    this.emitHud();
+  }
+
+  public setShowcaseCameraView(view: CameraDebugView): void {
+    this.showcase?.setCameraDebugView(view);
+    this.emitHud();
+  }
+
+  public setShowcaseDebugVisuals(showSkeleton: boolean, showIkGizmos: boolean): void {
+    this.showcase?.setDebugVisuals(showSkeleton, showIkGizmos);
+    this.emitHud();
+  }
+
+  public updateShowcaseOffset(partial: Partial<SocketTransformOverride>, persist: boolean): void {
+    this.showcase?.updateActiveSocketOverride(partial, persist);
+    this.emitHud();
+  }
+
+  public resetShowcaseOffsets(): void {
+    this.showcase?.resetSocketOverrides();
+    this.emitHud();
   }
 
   public buyOrEquipOperator(id: OperatorId): { ok: boolean; reason?: string } {
@@ -837,7 +1137,7 @@ export class GameEngine {
     this.lighting.setLightingState('afternoon', 0.5);
     this.audio.setMusicIntensity('combat');
     this.screen = 'playing';
-    this.viewModel.root.visible = true;
+    this.syncFirstPersonVisibility();
     this.requestFullscreenOnMobile();
     this.input.requestPointerLock();
     this.emitHud();
@@ -848,6 +1148,10 @@ export class GameEngine {
     saveSettings(this.settings);
     this.syncInputSettings();
     this.applyQualityPixelRatio();
+    this.showcase?.applyQualityTier(this.settings.qualityTier);
+    if (this.smaaPass) {
+      this.smaaPass.enabled = this.settings.qualityTier === 'ultra';
+    }
     this.audio.setVolumes(this.settings.masterVolume, this.settings.sfxVolume, this.settings.musicVolume, this.settings.muted);
     this.emitHud();
   }
@@ -892,11 +1196,14 @@ export class GameEngine {
     }
     if (screen !== 'playing') {
       this.freezeInputAndMotion();
-      if (this.viewModel) this.viewModel.root.visible = screen === 'paused' || screen === 'upgrade';
+      if (this.viewModel) this.viewModel.root.visible = (screen === 'paused' || screen === 'upgrade') && !this.fpArms?.enabled;
+      if (this.fpArms) this.fpArms.root.visible = false;
     } else {
       this.input.clearAll();
-      if (this.viewModel) this.viewModel.root.visible = true;
-      this.input.requestPointerLock();
+      this.syncFirstPersonVisibility();
+      if (!this.fpArms?.enabled) {
+        this.input.requestPointerLock();
+      }
     }
     this.emitHud();
   }
@@ -946,9 +1253,16 @@ export class GameEngine {
 
     this.resetWeapons();
     this.refreshShowcase();
+    this.airbase.group.visible = true;
+    this.lighting.setIndoorMode(false);
     this.startWave(1);
+    const mapCfg = BR_MAPS[this.progression.selectedMap] || BR_MAPS.iron_bastion;
+    this.lighting.setLightingState(mapCfg.lighting, 0.5);
+    this.weather?.setWeather(mapCfg.weather, 90);
     this.screen = 'playing';
-    this.viewModel.root.visible = true;
+    this.lobbyTab = 'lobby';
+    this.matchmakingPhase = 'idle';
+    this.syncFirstPersonVisibility();
     this.requestFullscreenOnMobile();
     this.input.requestPointerLock();
     this.emitHud();
@@ -1031,8 +1345,62 @@ export class GameEngine {
     this.fireCooldown = 0.25;
     this.startWave(this.director.wave + 1);
     this.screen = 'playing';
-    this.viewModel.root.visible = true;
+    this.syncFirstPersonVisibility();
     this.input.requestPointerLock();
+    this.emitHud();
+  }
+
+  private syncFirstPersonVisibility(): void {
+    const skelActive = !!this.fpArms?.enabled;
+    if (this.viewModel) {
+      this.viewModel.root.visible = !skelActive;
+    }
+    if (this.fpArms) {
+      this.fpArms.setEnabled(skelActive);
+    }
+  }
+
+  public toggleFpRigDebug(): void {
+    if (!this.fpArms) return;
+    this.audio.playUiClick();
+    const next = !this.fpArms.enabled;
+    this.fpArms.setEnabled(next);
+    if (this.viewModel) {
+      this.viewModel.root.visible = !next && (this.screen === 'playing' || this.screen === 'paused' || this.screen === 'upgrade');
+    }
+    if (next) {
+      this.input.exitPointerLock();
+    }
+    this.emitHud();
+  }
+
+  public setFpRigClip(clipId: FpClipId): void {
+    this.fpArms?.playClip(clipId, false);
+    this.emitHud();
+  }
+
+  public setFpRigTimeScale(scale: number): void {
+    this.fpArms?.setTimeScale(scale);
+    this.emitHud();
+  }
+
+  public setFpRigPaused(paused: boolean): void {
+    this.fpArms?.setPaused(paused);
+    this.emitHud();
+  }
+
+  public stepFpRigFrame(): void {
+    this.fpArms?.stepFrame(1 / 60);
+    this.emitHud();
+  }
+
+  public setFpRigShowSkeleton(show: boolean): void {
+    this.fpArms?.setShowSkeleton(show);
+    this.emitHud();
+  }
+
+  public setFpRigIkBlend(blend: number): void {
+    this.fpArms?.setIkBlend(blend);
     this.emitHud();
   }
 
@@ -1083,6 +1451,7 @@ export class GameEngine {
     if (this.composer) {
       this.composer.setSize(w, h);
       this.bloomPass?.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+      this.gradePass?.uniforms.uTexelSize.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
     }
     this.emitHud();
   };
@@ -1122,15 +1491,43 @@ export class GameEngine {
       this.fpsFrames = 0;
     }
 
-    // Smooth adaptive DPR tuning when running on auto/high quality
-    if (this.settings.qualityTier === 'high' && !this.settings.batterySaver) {
+    // Smooth adaptive DPR tuning when running on high/ultra quality
+    if ((this.settings.qualityTier === 'high' || this.settings.qualityTier === 'ultra') && !this.settings.batterySaver) {
       const nextDpr = this.adaptiveRes.update(rawDt, this.currentFps, this.isSoftwareGl);
       if (nextDpr !== null && this.renderer) {
         this.renderer.setPixelRatio(nextDpr);
+        this.composer?.setPixelRatio(nextDpr);
       }
     }
 
     this.elapsed += rawDt;
+
+    // Matchmaking -> Loading -> Gameplay progression timer
+    if (this.screen === 'title' && this.matchmakingPhase === 'searching') {
+      this.matchmakingElapsed += rawDt;
+      if (this.matchmakingElapsed >= 3.0) {
+        this.matchmakingPhase = 'loading';
+        this.deployProgress = 0.04;
+      }
+    } else if (this.screen === 'title' && this.matchmakingPhase === 'loading') {
+      this.deployProgress = Math.min(1, this.deployProgress + rawDt / 1.7);
+      if (this.deployProgress >= 1) {
+        this.matchmakingPhase = 'idle';
+        this.startRun('assault', 'veteran');
+      }
+    }
+
+    const isLobby =
+      this.screen === 'title' ||
+      this.screen === 'mode' ||
+      this.screen === 'online_lobby' ||
+      this.screen === 'shop' ||
+      this.screen === 'armoury' ||
+      this.screen === 'settings' ||
+      this.screen === 'controls';
+
+    this.airbase.group.visible = !isLobby;
+    this.lighting.setIndoorMode(isLobby);
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= rawDt;
@@ -1141,59 +1538,79 @@ export class GameEngine {
         this.stepSimulation(fixed);
         this.accumulator -= fixed;
       }
-    } else if (
-      this.screen === 'title' ||
-      this.screen === 'mode' ||
-      this.screen === 'online_lobby' ||
-      this.screen === 'shop' ||
-      this.screen === 'armoury' ||
-      this.screen === 'settings' ||
-      this.screen === 'controls'
-    ) {
-      // Silky damped hero showcase camera framing Operator crisply in full view
-      this.titleOrbitAngle += rawDt * 0.16;
-      const sway = Math.sin(this.titleOrbitAngle) * 0.34;
-      if (this.screen === 'shop' || this.screen === 'armoury') {
+    } else if (isLobby) {
+      // Smooth damped camera choreography inside the 3D Military Hangar
+      this.titleOrbitAngle += rawDt * 0.22;
+      const motionMult = this.settings.reduceCameraMotion ? 0 : 1;
+      const sway = Math.sin(this.titleOrbitAngle) * 0.26 * motionMult;
+      const ox = HANGAR_STAGE_ORIGIN.x;
+      const oz = HANGAR_STAGE_ORIGIN.z;
+      const inspecting = this.screen === 'shop' || this.screen === 'armoury' || this.lobbyTab === 'inventory' || this.lobbyTab === 'shop';
+
+      const camView = this.showcase?.getCameraView() || 'lobby';
+      if (camView === 'front') {
+        this._camTargetPos.set(ox, 1.32, oz + 2.65);
+        this._camLookPos.set(ox, 1.02, oz);
+      } else if (camView === 'side') {
+        this._camTargetPos.set(ox + 2.35, 1.26, oz + 0.12);
+        this._camLookPos.set(ox, 1.02, oz);
+      } else if (camView === 'back') {
+        this._camTargetPos.set(ox, 1.36, oz - 2.45);
+        this._camLookPos.set(ox, 1.05, oz);
+      } else if (camView === 'face') {
+        this._camTargetPos.set(ox + 0.14, 1.66, oz + 0.92);
+        this._camLookPos.set(ox, 1.62, oz + 0.04);
+      } else if (camView === 'hands') {
+        this._camTargetPos.set(ox + 0.34, 1.18, oz + 0.88);
+        this._camLookPos.set(ox + 0.06, 1.10, oz + 0.14);
+      } else if (inspecting) {
         if (this.showcaseFocus === 'skin') {
-          this._camTargetPos.set(0.35 + sway * 0.25, 1.38, 16.0);
-          this._camLookPos.set(0.42, 1.24, 14);
+          this._camTargetPos.set(ox + 0.28 + sway * 0.25, 1.36, oz + 2.45);
+          this._camLookPos.set(ox + 0.42, 1.18, oz);
         } else {
-          this._camTargetPos.set(0.22 + sway * 0.35, 1.48, 17.35);
-          this._camLookPos.set(0.28, 1.12, 14);
+          this._camTargetPos.set(ox + 0.16 + sway * 0.3, 1.44, oz + 2.95);
+          this._camLookPos.set(ox + 0.34, 1.04, oz);
         }
       } else {
         const squadCount = this.showcase?.getSquadCount() || 0;
-        const targetZ = squadCount >= 3 ? 20.2 : squadCount >= 1 ? 18.8 : 17.65;
-        this._camTargetPos.set(sway * 0.45, squadCount >= 1 ? 1.56 : 1.5, targetZ + Math.cos(this.titleOrbitAngle * 0.6) * 0.18);
-        this._camLookPos.set(0.0, 1.08, 14);
+        const targetZ = squadCount >= 2 ? 4.35 : squadCount === 1 ? 3.85 : 3.45;
+        this._camTargetPos.set(
+          ox + sway * 0.45,
+          squadCount >= 1 ? 1.54 : 1.46,
+          oz + targetZ + Math.cos(this.titleOrbitAngle * 0.65) * 0.12 * motionMult
+        );
+        this._camLookPos.set(ox, 1.04, oz - 0.1);
       }
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this._camTargetPos.x, 4.5, rawDt);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this._camTargetPos.y, 4.5, rawDt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this._camTargetPos.z, 4.5, rawDt);
-      this._curLookPos.x = THREE.MathUtils.damp(this._curLookPos.x, this._camLookPos.x, 4.5, rawDt);
-      this._curLookPos.y = THREE.MathUtils.damp(this._curLookPos.y, this._camLookPos.y, 4.5, rawDt);
-      this._curLookPos.z = THREE.MathUtils.damp(this._curLookPos.z, this._camLookPos.z, 4.5, rawDt);
+
+      const camDamp = camView === 'lobby' ? 4.5 : 8.5;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this._camTargetPos.x, camDamp, rawDt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this._camTargetPos.y, camDamp, rawDt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this._camTargetPos.z, camDamp, rawDt);
+      this._curLookPos.x = THREE.MathUtils.damp(this._curLookPos.x, this._camLookPos.x, camDamp, rawDt);
+      this._curLookPos.y = THREE.MathUtils.damp(this._curLookPos.y, this._camLookPos.y, camDamp, rawDt);
+      this._curLookPos.z = THREE.MathUtils.damp(this._curLookPos.z, this._camLookPos.z, camDamp, rawDt);
       this.camera.lookAt(this._curLookPos);
-      this.airbase.radarDish.rotation.y += rawDt * 0.85;
     }
 
-    const showHero =
-      this.screen === 'title' ||
-      this.screen === 'mode' ||
-      this.screen === 'online_lobby' ||
-      this.screen === 'shop' ||
-      this.screen === 'armoury' ||
-      this.screen === 'settings' ||
-      this.screen === 'controls';
-    this.showcase?.update(rawDt, this.elapsed, showHero, this.screen);
+    const showSquad =
+      isLobby &&
+      this.lobbyTab === 'lobby' &&
+      this.screen !== 'shop' &&
+      this.screen !== 'armoury';
+    const showcaseMode =
+      this.lobbyTab === 'inventory' || this.lobbyTab === 'shop' ? 'shop' : this.screen;
+    this.showcase?.update(rawDt, this.elapsed, isLobby, showcaseMode, showSquad);
 
-    this.weather?.update(rawDt, this.elapsed, this.camera.position.x, this.camera.position.z);
-    this.airbase?.updateDetail(
-      rawDt,
-      this.elapsed,
-      this.weather?.rainIntensity || 0,
-      this.weather?.windStrength || 0.2
-    );
+    if (!isLobby) {
+      this.airbase.radarDish.rotation.y += rawDt * 0.85;
+      this.weather?.update(rawDt, this.elapsed, this.camera.position.x, this.camera.position.z);
+      this.airbase?.updateDetail(
+        rawDt,
+        this.elapsed,
+        this.weather?.rainIntensity || 0,
+        this.weather?.windStrength || 0.2
+      );
+    }
     this.lighting.update(
       rawDt,
       this.elapsed,
@@ -1202,14 +1619,23 @@ export class GameEngine {
       this.camera.position.x,
       this.camera.position.z
     );
-    if (this.weather) {
+    if (!isLobby && this.weather) {
       this.audio.setWeatherAmbience(this.weather.windStrength, this.weather.rainIntensity);
+    } else {
+      this.audio.setWeatherAmbience(0.08, 0);
     }
     this.fx.update(rawDt, this.elapsed);
     this.audio.tick(rawDt, this.screen === 'playing');
 
     if (!this.contextLost) {
-      if (this.composer && !this.isSoftwareGl && this.settings.qualityTier === 'high') {
+      if (this.composer && !this.isSoftwareGl && (this.settings.qualityTier === 'high' || this.settings.qualityTier === 'ultra')) {
+        if (this.gradePass) {
+          const isUltra = this.settings.qualityTier === 'ultra';
+          this.gradePass.uniforms.uTime.value = this.elapsed;
+          this.gradePass.uniforms.uSharpen.value = isUltra ? 0.34 : 0.24;
+          this.gradePass.uniforms.uGrain.value = isUltra ? 0.018 : 0.012;
+          this.gradePass.uniforms.uChromatic.value = 0.001 + this.damageFlash * 0.0045;
+        }
         this.composer.render();
       } else {
         this.renderer.render(this.scene, this.camera);
@@ -1538,13 +1964,16 @@ export class GameEngine {
       this.camShake = 0.09;
     }
 
-    // Hand joint flex/rotate showcase (V) & evolution tier cycle (U)
+    // Hand joint flex/rotate showcase (V), evolution tier cycle (U), & Stage 1 Rigged Skeleton Debug (F9)
     if (inp.handFlexJustPressed) {
       this.viewModel.triggerHandFlex();
     }
     if (inp.handTierJustPressed) {
       this.audio.playUiClick();
       this.viewModel.cycleHandTier();
+    }
+    if (inp.fpRigToggleJustPressed) {
+      this.toggleFpRigDebug();
     }
 
     // Grenade throw (safe wall-offset raycast so throwing close to walls never spawns behind them!)
@@ -1656,19 +2085,23 @@ export class GameEngine {
     }
 
     // Update ViewModel rig with realistic strafe/slide/crouch/airborne physics
-    this.viewModel.update(dt, {
-      isAds: inp.ads,
-      isSprinting: this.isSprinting,
-      moveSpeedRatio: Math.min(1.25, hSpeed / 5.2),
-      grounded: this.grounded,
-      reloadProgress: this.reloading ? this.reloadTimer / Math.max(0.01, this.reloadDuration) : 0,
-      reduceMotion: this.settings.reduceCameraMotion,
-      strafeRatio,
-      fwdRatio,
-      isCrouching: this.isCrouching,
-      isSliding: this.isSliding,
-      verticalVel: this.vy,
-    });
+    if (this.fpArms?.enabled) {
+      this.fpArms.update(dt, this.elapsed);
+    } else {
+      this.viewModel.update(dt, {
+        isAds: inp.ads,
+        isSprinting: this.isSprinting,
+        moveSpeedRatio: Math.min(1.25, hSpeed / 5.2),
+        grounded: this.grounded,
+        reloadProgress: this.reloading ? this.reloadTimer / Math.max(0.01, this.reloadDuration) : 0,
+        reduceMotion: this.settings.reduceCameraMotion,
+        strafeRatio,
+        fwdRatio,
+        isCrouching: this.isCrouching,
+        isSliding: this.isSliding,
+        verticalVel: this.vy,
+      });
+    }
 
     // Update radar prop
     this.airbase.radarDish.rotation.y += dt * 0.9;
@@ -2031,7 +2464,11 @@ export class GameEngine {
         this.director.difficulty,
         this.director.score,
         this.director.wave,
-        this.director.kills
+        this.director.kills,
+        this.director.headshots,
+        outcome === 'victory',
+        this.director.shotsFired,
+        this.director.shotsHit
       );
       this.progression = updated;
       this.xpGained = xpGained;
@@ -2048,7 +2485,14 @@ export class GameEngine {
     if (this.director.spawnQueue.length > 0) {
       this.director.spawnTimer -= dt;
       const alive = this.enemies.getAliveCount();
-      const cap = this.settings.qualityTier === 'low' ? 6 : this.settings.qualityTier === 'medium' ? 9 : 13;
+      const cap =
+        this.settings.qualityTier === 'low'
+          ? 6
+          : this.settings.qualityTier === 'medium'
+            ? 9
+            : this.settings.qualityTier === 'high'
+              ? 13
+              : 16;
       if (this.director.spawnTimer <= 0 && alive < cap) {
         const nextType = this.director.spawnQueue.shift()!;
         const diff = DIFFICULTIES[this.director.difficulty];
@@ -2497,6 +2941,33 @@ export class GameEngine {
       selectedOperator: this.progression.selectedOperator,
       selectedSkin: this.progression.selectedFinish,
       handTier: this.viewModel?.handTier || 1,
+      fpRigDebug: this.fpArms ? this.fpArms.getDebugSnapshot() : DEFAULT_FP_DEBUG_SNAPSHOT,
+      lobbyTab: this.lobbyTab,
+      queueMode: this.progression.selectedQueueMode || 'squad',
+      selectedMap: this.progression.selectedMap || 'iron_bastion',
+      squadSlots: this.progression.squadSlots || [],
+      matchmakingPhase: this.matchmakingPhase,
+      matchmakingElapsed: this.matchmakingElapsed,
+      deployProgress: this.deployProgress,
+      deployTip: this.deployTip,
+      hangarStats: this.showcase
+        ? this.showcase.getDebugInfo()
+        : {
+            activeModelUrl: '/assets/models/npc/soldier_base.glb',
+            hasIk: false,
+            activeClip: 'idle',
+            stance: 'low_ready',
+            aiming: false,
+            activeSocket: 'rightHand',
+            microAction: 'none',
+            footContactY: 0,
+            crewCount: 1,
+            cameraView: 'lobby',
+            showSkeleton: false,
+            showIkGizmos: false,
+            loadedWeaponGlbs: { assault_rifle: false, sniper_rifle: false, pistol: false },
+            currentOffset: DEFAULT_WEAPON_CONFIGS.vx9.poses.low_ready,
+          },
     });
   }
 
@@ -2515,6 +2986,7 @@ export class GameEngine {
         lighting: this.lighting.currentState,
         weather: this.weather?.currentWeather || 'clear',
         rain: this.weather?.rainIntensity || 0,
+        hangar: this.showcase?.getDebugInfo() || null,
       }),
       press: (action: 'jump' | 'slide' | 'reload' | 'grenade' | 'fury' | 'swap' | 'pause' | 'fire') =>
         this.input.triggerAction(action),
@@ -2524,6 +2996,13 @@ export class GameEngine {
       setLighting: (state: LightingState, seconds = 1.2) => this.lighting.setLightingState(state, seconds),
       setWeather: (kind: WeatherKind, holdSeconds = 60) => this.weather?.setWeather(kind, holdSeconds),
       start: (mode: GameMode = 'assault', diff: Difficulty = 'veteran') => this.startRun(mode, diff),
+      toggleFpRig: () => this.toggleFpRigDebug(),
+      setFpClip: (clip: FpClipId) => this.setFpRigClip(clip),
+      setFpSlowMo: (scale: number) => this.setFpRigTimeScale(scale),
+      getFpRigReport: () => this.fpArms?.getDebugSnapshot() || null,
+      setHangarStance: (s: WaitStanceId) => this.setShowcaseStance(s),
+      setHangarCam: (v: CameraDebugView) => this.setShowcaseCameraView(v),
+      setHangarDebug: (skel: boolean, ik: boolean) => this.setShowcaseDebugVisuals(skel, ik),
     };
   }
 
@@ -2536,6 +3015,8 @@ export class GameEngine {
     this.input.detach();
     this.net?.dispose();
     this.remotePlayers?.clearAll();
+    this.enemies?.dispose();
+    this.fpArms?.dispose();
     this.showcase?.dispose();
     this.airbase?.dispose();
     this.envAssets?.dispose();
@@ -2548,6 +3029,8 @@ export class GameEngine {
       this.composer.dispose();
       this.composer = null;
       this.bloomPass = null;
+      this.smaaPass = null;
+      this.gradePass = null;
     }
     if (this.renderer) {
       this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);

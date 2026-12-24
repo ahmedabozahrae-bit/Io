@@ -1,5 +1,6 @@
+import { FP_CLIP_CATALOG, FpClipId } from '../combat/fpHandClips';
 import { HudSnapshot, Language, STRINGS } from '../core/types';
-import { Volume2, VolumeX, Pause, Hand } from 'lucide-react';
+import { Volume2, VolumeX, Pause, Hand, Bone, Play, SkipForward } from 'lucide-react';
 
 interface HudProps {
   hud: HudSnapshot;
@@ -10,6 +11,13 @@ interface HudProps {
   onLockAim: () => void;
   onHandFlex: () => void;
   onCycleHandTier: () => void;
+  onToggleFpRigDebug: () => void;
+  onSelectFpClip: (clipId: FpClipId) => void;
+  onSelectFpTimeScale: (scale: number) => void;
+  onToggleFpPaused: (paused: boolean) => void;
+  onStepFpFrame: () => void;
+  onToggleFpSkeleton: (show: boolean) => void;
+  onToggleFpIkBlend: (blend: number) => void;
 }
 
 export function HudOverlay({
@@ -21,6 +29,13 @@ export function HudOverlay({
   onLockAim,
   onHandFlex,
   onCycleHandTier,
+  onToggleFpRigDebug,
+  onSelectFpClip,
+  onSelectFpTimeScale,
+  onToggleFpPaused,
+  onStepFpFrame,
+  onToggleFpSkeleton,
+  onToggleFpIkBlend,
 }: HudProps) {
   if (hud.screen !== 'playing') return null;
   const t = STRINGS[language];
@@ -233,7 +248,190 @@ export function HudOverlay({
         >
           H{hud.handTier || 1}
         </button>
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFpRigDebug();
+          }}
+          aria-label="Toggle Rigged Hands & Skeleton Debug"
+          title="Stage 1: Rigged GLB Hands & Skeleton Debug (F9)"
+          className={`gd-panel-sm ${isTouch ? 'h-11 px-2.5 text-xs' : 'h-9 px-2.5 text-[11px]'} flex items-center gap-1.5 font-mono-tab font-bold tracking-wider active:scale-90 cursor-pointer touch-manipulation ${
+            hud.fpRigDebug.enabled
+              ? 'border-[#22d3ee] bg-[#22d3ee]/20 text-[#22d3ee]'
+              : 'text-[#eef4f8] hover:border-[#22d3ee]'
+          }`}
+        >
+          <Bone size={isTouch ? 17 : 14} />
+          <span>SKEL</span>
+        </button>
       </div>
+
+      {/* Stage 1: Rigged GLB Hands + Skeleton + Slow-Motion Debug Panel */}
+      {hud.fpRigDebug.enabled && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-auto fixed top-14 left-3 z-[45] w-[min(340px,92vw)] max-h-[72vh] overflow-y-auto gd-panel p-3 text-xs font-mono-tab text-[#eef4f8] space-y-2.5"
+        >
+          <div className="flex items-center justify-between border-b border-white/15 pb-1.5">
+            <span className="font-display font-bold tracking-wider text-[#22d3ee]">
+              STAGE 1 · GLB RIG & SKELETON
+            </span>
+            <span className="text-[10px] text-[#93a3b5]">[F9] CLOSE</span>
+          </div>
+
+          {!hud.fpRigDebug.ready ? (
+            <div className="text-[11px] text-[#f59e0b]">
+              {hud.fpRigDebug.loadingError
+                ? `Rig Error: ${hud.fpRigDebug.loadingError}`
+                : 'Loading rigged GLB arms...'}
+            </div>
+          ) : (
+            <>
+              {hud.fpRigDebug.report && (
+                <div className="bg-black/40 border border-white/10 p-2 space-y-1 text-[10px]">
+                  <div className="flex justify-between">
+                    <span className="text-[#93a3b5]">Asset</span>
+                    <span className="text-[#eef4f8] truncate max-w-[210px]">
+                      {hud.fpRigDebug.report.isDedicatedFpAsset
+                        ? 'fps_arms.glb (Dedicated FP)'
+                        : 'soldier_base.glb (Arm-Masked)'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#93a3b5]">Geometry</span>
+                    <span>
+                      {hud.fpRigDebug.report.boneCount} bones · {hud.fpRigDebug.report.triangleCount} tris
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#93a3b5]">5 Fingers / IK</span>
+                    <span className="text-[#22c55e]">
+                      {hud.fpRigDebug.report.hasAllFiveFingers ? 'YES' : 'PARTIAL'} ·{' '}
+                      {hud.fpRigDebug.report.ikActive ? 'CCDIKSolver OK' : 'NO IK'}
+                    </span>
+                  </div>
+                  {hud.fpRigDebug.report.missingFeatures.length > 0 && (
+                    <div className="text-[10px] text-[#f59e0b] pt-1 border-t border-white/10">
+                      Missing dedicated asset parts: {hud.fpRigDebug.report.missingFeatures.join('; ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Live Anatomical Joint Limits Readout */}
+              <div className="grid grid-cols-2 gap-1.5 bg-black/35 border border-white/10 p-2 text-[10px]">
+                <div>
+                  <div className="text-[#93a3b5]">L INDEX (0-90/100/80)</div>
+                  <div className="text-[#22d3ee]">
+                    {hud.fpRigDebug.leftIndexAngles.mcp}° / {hud.fpRigDebug.leftIndexAngles.pip}° /{' '}
+                    {hud.fpRigDebug.leftIndexAngles.dip}°
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[#93a3b5]">L THUMB (0-50 / 0-80)</div>
+                  <div className="text-[#22d3ee]">
+                    {hud.fpRigDebug.leftThumbAngles.mcp}° / {hud.fpRigDebug.leftThumbAngles.pip}°
+                  </div>
+                </div>
+              </div>
+
+              {/* Skeleton / IK Helper & Playback Controls */}
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleFpSkeleton(!hud.fpRigDebug.showSkeleton)}
+                  className={`px-2 py-1 border text-[10px] cursor-pointer ${
+                    hud.fpRigDebug.showSkeleton
+                      ? 'border-[#22d3ee] bg-[#22d3ee]/20 text-[#22d3ee]'
+                      : 'border-white/20 text-[#93a3b5]'
+                  }`}
+                >
+                  Bones: {hud.fpRigDebug.showSkeleton ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleFpIkBlend(hud.fpRigDebug.ikBlend > 0.1 ? 0 : 0.65)}
+                  className={`px-2 py-1 border text-[10px] cursor-pointer ${
+                    hud.fpRigDebug.ikBlend > 0.1
+                      ? 'border-[#f59e0b] bg-[#f59e0b]/20 text-[#f59e0b]'
+                      : 'border-white/20 text-[#93a3b5]'
+                  }`}
+                >
+                  CCDIK: {Math.round(hud.fpRigDebug.ikBlend * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleFpPaused(!hud.fpRigDebug.paused)}
+                  className="px-2 py-1 border border-white/20 hover:border-[#22d3ee] text-[10px] flex items-center gap-1 cursor-pointer"
+                >
+                  {hud.fpRigDebug.paused ? <Play size={11} /> : <Pause size={11} />}
+                  {hud.fpRigDebug.paused ? 'PLAY' : 'PAUSE'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onStepFpFrame}
+                  className="px-2 py-1 border border-white/20 hover:border-[#22d3ee] text-[10px] flex items-center gap-1 cursor-pointer"
+                >
+                  <SkipForward size={11} />
+                  STEP
+                </button>
+              </div>
+
+              {/* Slow-Motion Speed Selector */}
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px] text-[#93a3b5]">
+                  <span>SLOW-MOTION SPEED</span>
+                  <span>
+                    {hud.fpRigDebug.clipTime.toFixed(2)}s / {hud.fpRigDebug.clipDuration.toFixed(2)}s
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {[0.1, 0.25, 0.5, 1.0].map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => onSelectFpTimeScale(spd)}
+                      className={`py-1 border text-[10px] cursor-pointer ${
+                        Math.abs(hud.fpRigDebug.timeScale - spd) < 0.02
+                          ? 'border-[#22d3ee] bg-[#22d3ee]/20 text-[#22d3ee] font-bold'
+                          : 'border-white/15 text-[#93a3b5] hover:border-white/40'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Isolated Keyframed Animation Clips */}
+              <div className="space-y-1">
+                <div className="text-[10px] text-[#93a3b5]">ISOLATED ANIMATION CLIPS</div>
+                <div className="grid grid-cols-2 gap-1">
+                  {FP_CLIP_CATALOG.map((clip) => (
+                    <button
+                      key={clip.id}
+                      type="button"
+                      onClick={() => onSelectFpClip(clip.id)}
+                      className={`px-2 py-1 border text-left text-[10px] truncate cursor-pointer ${
+                        hud.fpRigDebug.clipId === clip.id
+                          ? 'border-[#22d3ee] bg-[#22d3ee]/20 text-[#22d3ee] font-bold'
+                          : 'border-white/15 text-[#eef4f8]/80 hover:border-white/40'
+                      }`}
+                    >
+                      {clip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Top Center: Wave / Enemies / Timer (Solo) OR Team Scoreboard (Online 4v4) */}
       <div className="absolute top-2.5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">

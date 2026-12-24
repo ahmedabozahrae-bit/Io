@@ -1,8 +1,10 @@
 import { detectGraphicsProfile } from './graphics';
 import {
+  DailyMissionState,
   Difficulty,
   GameMode,
   LeaderboardEntry,
+  PlayerStats,
   ProgressionData,
   QualityTier,
   SettingsData,
@@ -17,6 +19,63 @@ const KEYS = {
 
 export function detectQualityTier(): QualityTier {
   return detectGraphicsProfile().tier;
+}
+
+export const DEFAULT_STATS: PlayerStats = {
+  matches: 0,
+  wins: 0,
+  kills: 0,
+  deaths: 0,
+  topTen: 0,
+  headshots: 0,
+  shotsFired: 0,
+  shotsHit: 0,
+  bestScore: 0,
+};
+
+export function buildDailyMissions(): DailyMissionState[] {
+  return [
+    {
+      id: 'm_deploy',
+      titleEn: 'Complete 1 Match Deployment',
+      titleAr: 'أكمل مباراة واحدة',
+      progress: 0,
+      target: 1,
+      rewardCoins: 350,
+      rewardXp: 220,
+      claimed: false,
+    },
+    {
+      id: 'm_elims',
+      titleEn: 'Eliminate 12 Hostiles',
+      titleAr: 'اقضِ على ١٢ هدفاً معادياً',
+      progress: 0,
+      target: 12,
+      rewardCoins: 500,
+      rewardXp: 320,
+      claimed: false,
+    },
+    {
+      id: 'm_headshots',
+      titleEn: 'Score 4 Precision Headshots',
+      titleAr: 'حقق ٤ إصابات رأس دقيقة',
+      progress: 0,
+      target: 4,
+      rewardCoins: 600,
+      rewardXp: 400,
+      claimed: false,
+    },
+    {
+      id: 'm_loadout',
+      titleEn: 'Equip an Outfit or Weapon Finish',
+      titleAr: 'جهّز زياً أو طلاء سلاح من المخزون',
+      progress: 0,
+      target: 1,
+      rewardCoins: 300,
+      rewardXp: 180,
+      claimed: false,
+    },
+  ];
 }
 
 export const DEFAULT_SETTINGS: SettingsData = {
@@ -48,9 +107,9 @@ export const DEFAULT_SETTINGS: SettingsData = {
 };
 
 export const DEFAULT_PROGRESSION: ProgressionData = {
-  xp: 0,
+  xp: 220,
   level: 1,
-  coins: 100,
+  coins: 2400,
   selectedOperator: 'vex',
   ownedOperators: ['vex'],
   ownedSkins: ['standard'],
@@ -58,6 +117,12 @@ export const DEFAULT_PROGRESSION: ProgressionData = {
   selectedPrimary: 'vx9',
   selectedFinish: 'standard',
   selectedGlove: 'charcoal',
+  selectedQueueMode: 'squad',
+  selectedMap: 'iron_bastion',
+  squadSlots: [],
+  stats: { ...DEFAULT_STATS },
+  missions: buildDailyMissions(),
+  missionsDate: new Date().toISOString().slice(0, 10),
   endlessBestWave: 0,
   endlessBestScore: 0,
   onboardingDone: false,
@@ -83,7 +148,7 @@ export function xpForLevel(level: number): number {
 
 export function levelFromXp(xp: number): number {
   let lvl = 1;
-  while (lvl < 20 && xp >= xpForLevel(lvl + 1)) {
+  while (lvl < 50 && xp >= xpForLevel(lvl + 1)) {
     lvl++;
   }
   return lvl;
@@ -111,8 +176,10 @@ export function saveSettings(s: SettingsData): void {
 export function loadProgression(): ProgressionData {
   try {
     const raw = localStorage.getItem(KEYS.progression);
-    if (!raw) return { ...DEFAULT_PROGRESSION };
+    if (!raw) return { ...DEFAULT_PROGRESSION, missions: buildDailyMissions(), stats: { ...DEFAULT_STATS } };
     const parsed = JSON.parse(raw);
+    const today = new Date().toISOString().slice(0, 10);
+    const sameDay = parsed.missionsDate === today && Array.isArray(parsed.missions) && parsed.missions.length > 0;
     const merged: ProgressionData = {
       ...DEFAULT_PROGRESSION,
       ...parsed,
@@ -120,12 +187,24 @@ export function loadProgression(): ProgressionData {
       ownedSkins: Array.isArray(parsed.ownedSkins) && parsed.ownedSkins.length > 0 ? parsed.ownedSkins : ['standard'],
       redeemedCodes: Array.isArray(parsed.redeemedCodes) ? parsed.redeemedCodes : [],
       coins: typeof parsed.coins === 'number' ? parsed.coins : DEFAULT_PROGRESSION.coins,
+      selectedQueueMode:
+        parsed.selectedQueueMode === 'solo' || parsed.selectedQueueMode === 'duo' || parsed.selectedQueueMode === 'squad'
+          ? parsed.selectedQueueMode
+          : 'squad',
+      selectedMap:
+        parsed.selectedMap === 'iron_bastion' || parsed.selectedMap === 'redline_oasis' || parsed.selectedMap === 'blackout_docks'
+          ? parsed.selectedMap
+          : 'iron_bastion',
+      squadSlots: Array.isArray(parsed.squadSlots) ? parsed.squadSlots.slice(0, 3) : [],
+      stats: { ...DEFAULT_STATS, ...(parsed.stats || {}) },
+      missions: sameDay ? parsed.missions : buildDailyMissions(),
+      missionsDate: today,
       leaderboard: Array.isArray(parsed.leaderboard) ? parsed.leaderboard : [],
     };
     merged.level = levelFromXp(merged.xp);
     return merged;
   } catch {
-    return { ...DEFAULT_PROGRESSION };
+    return { ...DEFAULT_PROGRESSION, missions: buildDailyMissions(), stats: { ...DEFAULT_STATS } };
   }
 }
 
@@ -143,10 +222,14 @@ export function recordRun(
   difficulty: Difficulty,
   score: number,
   wave: number,
-  kills: number
+  kills: number,
+  headshots = 0,
+  won = false,
+  shotsFired = 0,
+  shotsHit = 0
 ): { updated: ProgressionData; xpGained: number } {
   const xpGained = Math.max(120, Math.round(score * 0.14 + kills * 22 + wave * 80));
-  const coinsEarned = Math.max(15, Math.round(score * 0.02 + kills * 4 + wave * 12));
+  const coinsEarned = Math.max(25, Math.round(score * 0.02 + kills * 5 + wave * 14));
   const nextXp = prog.xp + xpGained;
   const nextLevel = levelFromXp(nextXp);
   const entry: LeaderboardEntry = {
@@ -173,11 +256,33 @@ export function recordRun(
     nextBoard.push(...arr.slice(0, k === bucketKey ? 10 : 10));
   }
 
+  const prevStats = prog.stats || DEFAULT_STATS;
+  const nextStats: PlayerStats = {
+    matches: prevStats.matches + 1,
+    wins: prevStats.wins + (won ? 1 : 0),
+    kills: prevStats.kills + kills,
+    deaths: prevStats.deaths + (won ? 0 : 1),
+    topTen: prevStats.topTen + (won || wave >= 4 ? 1 : 0),
+    headshots: prevStats.headshots + headshots,
+    shotsFired: prevStats.shotsFired + shotsFired,
+    shotsHit: prevStats.shotsHit + shotsHit,
+    bestScore: Math.max(prevStats.bestScore, Math.round(score)),
+  };
+
+  const nextMissions = (prog.missions || buildDailyMissions()).map((m) => {
+    if (m.id === 'm_deploy') return { ...m, progress: Math.min(m.target, m.progress + 1) };
+    if (m.id === 'm_elims') return { ...m, progress: Math.min(m.target, m.progress + kills) };
+    if (m.id === 'm_headshots') return { ...m, progress: Math.min(m.target, m.progress + headshots) };
+    return m;
+  });
+
   const updated: ProgressionData = {
     ...prog,
     xp: nextXp,
     level: nextLevel,
     coins: (prog.coins || 0) + coinsEarned,
+    stats: nextStats,
+    missions: nextMissions,
     endlessBestWave: mode === 'endless' ? Math.max(prog.endlessBestWave, wave) : prog.endlessBestWave,
     endlessBestScore: mode === 'endless' ? Math.max(prog.endlessBestScore, Math.round(score)) : prog.endlessBestScore,
     leaderboard: nextBoard,

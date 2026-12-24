@@ -7,6 +7,9 @@ import { EnemyType, SalvageType } from '../core/types';
 import { AirbaseData } from '../world/airbase';
 import { NavGrid } from '../world/navigation';
 import { buildEnemyVisual, EnemyVisual } from './enemyModels';
+import { RiggedNpcPool } from './riggedNpcPool';
+
+export type NpcAiState = 'advance' | 'engage' | 'flank' | 'take_cover';
 
 export interface EnemyEntity {
   id: number;
@@ -28,12 +31,20 @@ export interface EnemyEntity {
   strafeDir: number;
   strafeTimer: number;
   hitFlash: number;
+  flinchTimer: number;
   helmetHits: number;
   phase: number;
   spawnTime: number;
   dropDone: boolean;
   orbitAngle: number;
   dmgMult: number;
+  aiState: NpcAiState;
+  lastSeenX: number;
+  lastSeenZ: number;
+  memoryTimer: number;
+  coverTargetX: number;
+  coverTargetZ: number;
+  hasCoverTarget: boolean;
 }
 
 export interface EnemyHitInfo {
@@ -75,6 +86,7 @@ export class EnemyManager {
   };
   private _tmpVec = new THREE.Vector3();
   private flowUpdateTimer = 0;
+  public riggedPool = new RiggedNpcPool();
 
   public onPlayerDamage?: (amount: number, sourceX: number, sourceZ: number) => void;
   public onEnemyKilled?: (e: EnemyEntity, wasCrit: boolean, wasExplosive: boolean) => void;
@@ -98,11 +110,24 @@ export class EnemyManager {
     this.audio = audio;
   }
 
+  public preloadRiggedNpcs(): Promise<void> {
+    return this.riggedPool.preload();
+  }
+
   public clearAll(): void {
     for (const e of this.enemies) {
+      if (e.visual.rigged) {
+        this.riggedPool.release(e.visual.rigged);
+        e.visual.rigged = undefined;
+      }
       this.scene.remove(e.visual.root);
     }
     this.enemies.length = 0;
+  }
+
+  public dispose(): void {
+    this.clearAll();
+    this.riggedPool.dispose();
   }
 
   public getAliveCount(): number {
@@ -129,6 +154,12 @@ export class EnemyManager {
     overridePos?: { x: number; y: number; z: number }
   ): EnemyEntity {
     const visual = buildEnemyVisual(type, this.pal);
+    const rigged = this.riggedPool.acquire(type);
+    if (rigged) {
+      visual.rigged = rigged;
+      if (visual.proceduralBody) visual.proceduralBody.visible = false;
+      visual.root.add(rigged.root);
+    }
     let x = 0;
     let y = 0;
     let z = 0;
@@ -170,12 +201,20 @@ export class EnemyManager {
       strafeDir: Math.random() > 0.5 ? 1 : -1,
       strafeTimer: 2 + Math.random() * 2,
       hitFlash: 0,
+      flinchTimer: 0,
       helmetHits: 0,
       phase: 1,
       spawnTime: performance.now() * 0.001,
       dropDone: false,
       orbitAngle: Math.random() * Math.PI * 2,
       dmgMult,
+      aiState: 'advance',
+      lastSeenX: 0,
+      lastSeenZ: 0,
+      memoryTimer: 0,
+      coverTargetX: x,
+      coverTargetZ: z,
+      hasCoverTarget: false,
     };
     this.enemies.push(e);
     return e;
@@ -270,6 +309,7 @@ export class EnemyManager {
     }
     e.hp -= finalDmg;
     e.hitFlash = 0.09;
+    e.flinchTimer = 0.22;
 
     // Boss phase transitions
     if (e.type === 'skybreaker') {
@@ -344,6 +384,10 @@ export class EnemyManager {
           e.visual.root.position.y = THREE.MathUtils.damp(e.visual.root.position.y, -0.35, 2, dtRaw);
         }
         if (e.fadeTimer <= 0) {
+          if (e.visual.rigged) {
+            this.riggedPool.release(e.visual.rigged);
+            e.visual.rigged = undefined;
+          }
           this.scene.remove(e.visual.root);
           this.enemies.splice(i, 1);
         }
@@ -416,7 +460,41 @@ export class EnemyManager {
           this.fireEnemyTracer(e, playerX, playerY + 1.1, playerZ, (e.type === 'gnat' ? 7 : 12) * e.dmgMult, distXZ);
         }
       } else {
-        // Ground unit navigation with flow field
+        if (e.flinchTimer > 0) e.flinchTimer = Math.max(0, e.flinchTimer - dt);
+
+        // Perception & Line-of-Sight check (drives memory + tactical state)
+        const hasLos = this.physics.hasLineOfSight(
+          e.x, e.y + 1.4, e.z, playerX, playerY + 1.2, playerZ, this._losScratch
+        );
+        if (hasLos) {
+          e.lastSeenX = playerX;
+          e.lastSeenZ = playerZ;
+          e.memoryTimer = 4.5;
+        } else if (e.memoryTimer > 0) {
+          e.memoryTimer = Math.max(0, e.memoryTimer - dt);
+        }
+
+        // Utility AI state selection (advance / engage / flank / take_cover)
+        const hpFrac = e.hp / Math.max(1, e.maxHp);
+        const canUseCover =
+          (e.type === 'trooper' || e.type === 'gunner') &&
+          hpFrac < 0.45 &&
+          this.airbase.coverPoints.length > 0;
+
+        if (canUseCover && !e.hasCoverTarget) {
+          let bestDist = 480;
+          for (let c = 0; c < this.airbase.coverPoints.length; c++) {
+            const cp = this.airbase.coverPoints[c];
+            const d2 = (cp.x - e.x) * (cp.x - e.x) + (cp.z - e.z) * (cp.z - e.z);
+            if (d2 < bestDist && d2 > 4) {
+              bestDist = d2;
+              e.coverTargetX = cp.x + cp.nx * 0.9;
+              e.coverTargetZ = cp.z + cp.nz * 0.9;
+              e.hasCoverTarget = true;
+            }
+          }
+        }
+
         const flow = this.nav.sampleFlow(e.x, e.z);
         const speed =
           e.type === 'pinwheel'
@@ -443,10 +521,34 @@ export class EnemyManager {
 
         let mx = 0;
         let mz = 0;
-        if (distXZ > desiredDist) {
-          mx = flow.x !== 0 || flow.z !== 0 ? flow.x : dx / distXZ;
-          mz = flow.x !== 0 || flow.z !== 0 ? flow.z : dz / distXZ;
+        if (canUseCover && e.hasCoverTarget) {
+          e.aiState = 'take_cover';
+          const cdx = e.coverTargetX - e.x;
+          const cdz = e.coverTargetZ - e.z;
+          const cd = Math.hypot(cdx, cdz);
+          if (cd > 0.75) {
+            mx = cdx / cd;
+            mz = cdz / cd;
+          } else {
+            e.aiState = 'engage';
+          }
+        } else if (distXZ > desiredDist) {
+          e.aiState = 'advance';
+          if (flow.x !== 0 || flow.z !== 0) {
+            mx = flow.x;
+            mz = flow.z;
+          } else if (e.memoryTimer > 0) {
+            const mdx = e.lastSeenX - e.x;
+            const mdz = e.lastSeenZ - e.z;
+            const md = Math.hypot(mdx, mdz) || 1;
+            mx = mdx / md;
+            mz = mdz / md;
+          } else {
+            mx = dx / distXZ;
+            mz = dz / distXZ;
+          }
         } else if (e.type !== 'pinwheel') {
+          e.aiState = hasLos ? 'engage' : 'flank';
           e.strafeTimer -= dt;
           if (e.strafeTimer <= 0) {
             e.strafeTimer = 1.8 + Math.random() * 2;
@@ -456,11 +558,32 @@ export class EnemyManager {
           mz = (dx / distXZ) * e.strafeDir * 0.7;
         }
 
+        // Local boid separation so ground squads fan out naturally instead of stacking
+        for (let j = 0; j < this.enemies.length; j++) {
+          const other = this.enemies[j];
+          if (other === e || !other.alive || other.visual.isAir) continue;
+          const sx = e.x - other.x;
+          const sz = e.z - other.z;
+          const sd2 = sx * sx + sz * sz;
+          if (sd2 > 0.001 && sd2 < 3.6) {
+            const sd = Math.sqrt(sd2);
+            const push = (1.9 - sd) / 1.9;
+            mx += (sx / sd) * push * 0.85;
+            mz += (sz / sd) * push * 0.85;
+          }
+        }
+
         // Rusher zig-zag weave
         if (e.type === 'rusher') {
           const zWave = Math.sin(elapsed * 5.2 + e.id) * 0.65;
           mx += (-dz / distXZ) * zWave;
           mz += (dx / distXZ) * zWave;
+        }
+
+        const moveLen = Math.hypot(mx, mz);
+        if (moveLen > 1) {
+          mx /= moveLen;
+          mz /= moveLen;
         }
 
         const nx = e.x + mx * speed * dt;
@@ -470,12 +593,20 @@ export class EnemyManager {
         e.z = res.z;
         e.y = e.type === 'bulwark' ? Math.sin(elapsed * 3.2 + e.id) * 0.14 : 0;
 
-        // Leg walk cycle
-        if (e.visual.leftLeg && e.visual.rightLeg) {
+        // Rigged skeletal animation + distance LOD OR procedural walk fallback
+        const actualSpeed = Math.min(speed, moveLen * speed);
+        const distSq = dx * dx + dz * dz;
+        const flinchAmt = e.flinchTimer > 0 ? Math.sin((e.flinchTimer / 0.22) * Math.PI) : 0;
+        if (e.visual.rigged) {
+          this.riggedPool.update(e.visual.rigged, dt, actualSpeed, distSq, flinchAmt);
+        } else if (e.visual.leftLeg && e.visual.rightLeg) {
           const moving = Math.abs(mx) + Math.abs(mz) > 0.15;
           const swing = moving ? Math.sin(elapsed * speed * 2.4 + e.id) * 0.5 : 0;
           e.visual.leftLeg.rotation.x = swing;
           e.visual.rightLeg.rotation.x = -swing;
+          if (e.visual.upperBody) {
+            e.visual.upperBody.rotation.x = -flinchAmt * 0.28;
+          }
         }
 
         // PINWHEEL detonation
@@ -488,9 +619,6 @@ export class EnemyManager {
         }
 
         // Combat attacks
-        const hasLos = this.physics.hasLineOfSight(
-          e.x, e.y + 1.4, e.z, playerX, playerY + 1.2, playerZ, this._losScratch
-        );
         e.fireCooldown -= dt;
 
         if (e.type === 'gunner' && e.visual.laserLine) {
