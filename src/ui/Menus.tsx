@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import lobbyPassBanner from '../assets/images/lobby_pass_banner_1798013796594.jpg';
 import lobbyShopBanner from '../assets/images/lobby_shop_banner_1798013796699.jpg';
 import lobbyMapThumb from '../assets/images/lobby_map_thumb_1798013796185.jpg';
-import { LobbySocialState } from './AuthGate';
 import { GameEngine } from '../core/engine';
 import {
   Difficulty,
@@ -31,7 +30,6 @@ import {
   Eye,
   KeyRound,
   Lock,
-  LogOut,
   Plus,
   RotateCcw,
   Settings,
@@ -68,31 +66,9 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
   const [redeemInput, setRedeemInput] = useState('');
   const [shopMsg, setShopMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [sharedLink, setSharedLink] = useState(false);
-  const [copiedLobbyId, setCopiedLobbyId] = useState(false);
   const [copiedRoomCode, setCopiedRoomCode] = useState(false);
   const dragRotateRef = useRef<{ active: boolean; x: number }>({ active: false, x: 0 });
   const prevScreenRef = useRef<string>(hud.screen);
-  const [socialState, setSocialState] = useState<LobbySocialState>({
-    signedIn: false,
-    displayName: '',
-    photoURL: '',
-    playerId: '',
-    friends: [],
-    incomingCount: 0,
-    inviteCount: 0,
-    badgeCount: 0,
-    syncState: 'idle',
-  });
-
-  useEffect(() => {
-    const onSocial = (e: Event) => {
-      const custom = e as CustomEvent<LobbySocialState>;
-      if (custom.detail) setSocialState(custom.detail);
-    };
-    window.addEventListener('ashfall:social-state', onSocial);
-    window.dispatchEvent(new CustomEvent('ashfall:request-social-state'));
-    return () => window.removeEventListener('ashfall:social-state', onSocial);
-  }, []);
 
   // Reset Shop preview state cleanly whenever entering Shop
   useEffect(() => {
@@ -163,9 +139,9 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
     );
   }
 
-  // TITLE SCREEN — 5-Operator Tactical Squad Lobby with real profile, friends, shop, mode & play wiring
+  // TITLE SCREEN — 5-Operator Tactical Squad Lobby with local profile, online squad rooms, shop, mode & play wiring
   if (hud.screen === 'title') {
-    const playerName = socialState.displayName || settings.playerName || 'Player1';
+    const playerName = settings.playerName || 'Player1';
     const xpPerLevel = 500;
     const xpPct = Math.min(100, Math.round(((prog.xp % xpPerLevel) / xpPerLevel) * 100));
     const displayCoins = prog.coins.toLocaleString();
@@ -187,17 +163,6 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
       }
       setSharedLink(true);
       window.setTimeout(() => setSharedLink(false), 1800);
-    };
-
-    const handleCopyPlayerId = async () => {
-      if (!socialState.playerId) return;
-      try {
-        await navigator.clipboard.writeText(socialState.playerId);
-        setCopiedLobbyId(true);
-        window.setTimeout(() => setCopiedLobbyId(false), 1600);
-      } catch {
-        // ignore
-      }
     };
 
     const activeRoom = hud.onlineRoom;
@@ -255,64 +220,29 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
           }}
         />
 
-        {/* TOP BAR — Player Profile/Level on start side, Live Room Bar center, Coins & Quick Actions on end side */}
+        {/* TOP BAR — Local Player Profile/Level on start side, Live Room Bar center, Coins & Quick Actions on end side */}
         <header className="relative z-20 pointer-events-auto flex items-center justify-between gap-2 px-2.5 sm:px-5 pt-2 pb-1.5">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
-              onClick={() =>
-                socialState.signedIn
-                  ? void handleCopyPlayerId()
-                  : window.dispatchEvent(new CustomEvent('ashfall:open-auth'))
-              }
+              onClick={() => engine.setScreen('settings')}
               className="w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-[2px] border border-white/30 bg-[#2a313a] overflow-hidden cursor-pointer hover:border-white/60 transition flex items-center justify-center"
-              aria-label={isRtl ? 'حساب اللاعب' : 'Player account'}
+              aria-label={isRtl ? 'ملف اللاعب' : 'Player profile'}
             >
-              {socialState.photoURL ? (
-                <img
-                  src={socialState.photoURL}
-                  alt={playerName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span className="font-display font-extrabold text-base sm:text-lg text-[#f5c542]">
-                  {playerName.slice(0, 1).toUpperCase()}
-                </span>
-              )}
+              <span className="font-display font-extrabold text-base sm:text-lg text-[#f5c542]">
+                {playerName.slice(0, 1).toUpperCase()}
+              </span>
             </button>
 
             <div className="flex flex-col min-w-0 leading-tight">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    !socialState.signedIn &&
-                    window.dispatchEvent(new CustomEvent('ashfall:open-auth'))
-                  }
+                  onClick={() => engine.setScreen('settings')}
                   className="text-xs sm:text-sm font-bold text-[#eef4f8] truncate max-w-[130px] sm:max-w-[200px] hover:text-white cursor-pointer text-start"
                 >
                   {playerName}
                 </button>
-                {socialState.signedIn ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyPlayerId()}
-                    dir="ltr"
-                    className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono-tab text-[#93a3b5] hover:text-[#eef4f8] cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <span>{copiedLobbyId ? (isRtl ? 'تم النسخ' : 'COPIED') : socialState.playerId}</span>
-                    {copiedLobbyId ? <Check size={10} className="text-[#4ade80]" /> : <Copy size={10} />}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => window.dispatchEvent(new CustomEvent('ashfall:open-auth'))}
-                    className="hidden sm:inline-flex text-[10px] font-bold text-[#22d3ee] hover:text-white cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {isRtl ? 'تسجيل الدخول' : 'Sign in'}
-                  </button>
-                )}
               </div>
 
               <div className="flex items-center gap-2 mt-0.5">
@@ -377,14 +307,14 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('ashfall:open-friends'))}
+              onClick={() => engine.setScreen('online_lobby')}
               className="sm:hidden relative h-8 px-2 bg-[#161a20]/80 border border-white/20 text-[#eef4f8] flex items-center gap-1 text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0"
-              aria-label={isRtl ? 'الأصدقاء' : 'Friends'}
+              aria-label={isRtl ? 'غرف الفريق' : 'Squad rooms'}
             >
               <Users size={13} className="text-[#e2e8f0]" />
-              {socialState.badgeCount > 0 && (
-                <span className="min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#e52d3c] text-white text-[9px] font-extrabold flex items-center justify-center">
-                  {socialState.badgeCount}
+              {squadMates.length > 0 && (
+                <span className="min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#22c55e] text-[#052e16] text-[9px] font-extrabold flex items-center justify-center">
+                  {squadMates.length}
                 </span>
               )}
             </button>
@@ -418,121 +348,65 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
             >
               <Settings size={14} />
             </button>
-
-            {socialState.signedIn && (
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('ashfall:sign-out'))}
-                className="hidden sm:flex h-8 w-8 bg-[#161a20]/70 hover:bg-[#3f1c20]/90 border border-white/15 text-white/70 hover:text-[#ff8a94] items-center justify-center cursor-pointer shrink-0 transition"
-                aria-label={isRtl ? 'تسجيل الخروج' : 'Sign out'}
-              >
-                <LogOut size={14} />
-              </button>
-            )}
           </div>
         </header>
 
         {/* MIDDLE 3-COLUMN ARENA — Friends Panel | Live 3D Operator & Squad Center | Action Banners & PLAY */}
         <main className="relative z-20 pointer-events-none flex-1 min-h-0 flex items-stretch justify-between px-2.5 sm:px-5 py-1.5 sm:py-2.5 gap-2">
-          {/* LEFT: Friends Panel matching reference translucent slate sidebar (no backdrop-blur over WebGL) */}
+          {/* LEFT: Squad Room Sidebar (direct room-code multiplayer without any account linking) */}
           <aside className="pointer-events-auto hidden sm:flex flex-col w-[166px] md:w-[205px] lg:w-[235px] max-h-[420px] self-center bg-[#14181d]/82 border border-white/15 shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between px-2.5 py-2 border-b border-white/15 bg-black/25">
               <div className="flex items-center gap-1.5 text-[11px] md:text-xs font-bold text-[#eef4f8]">
                 <Users size={13} className="text-white/80" />
-                <span>{isRtl ? 'الأصدقاء' : 'Friends'}</span>
+                <span>{isRtl ? 'الفريق' : 'Squad'}</span>
               </div>
-              {socialState.badgeCount > 0 ? (
-                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#e52d3c] text-white text-[9px] font-extrabold flex items-center justify-center">
-                  {socialState.badgeCount}
-                </span>
-              ) : (
-                <span className="text-[10px] font-mono-tab text-white/50">
-                  {socialState.friends.length}
-                </span>
-              )}
+              <span className="text-[10px] font-mono-tab text-white/50">
+                {squadMates.length}
+              </span>
             </div>
 
-            {socialState.inviteCount > 0 && (
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('ashfall:open-friends'))}
-                className="w-full px-2.5 py-2 bg-[#f5c542]/18 hover:bg-[#f5c542]/28 border-b border-[#f5c542]/45 text-start flex items-center justify-between gap-2 cursor-pointer transition"
-              >
-                <span className="text-[10px] md:text-[11px] font-bold text-[#fde68a] truncate">
-                  {isRtl
-                    ? `${socialState.inviteCount} دعوة انضمام!`
-                    : `${socialState.inviteCount} match invite${socialState.inviteCount > 1 ? 's' : ''}!`}
-                </span>
-                <span className="px-1.5 py-0.5 bg-[#529e3b] text-white text-[9px] font-extrabold shrink-0">
-                  {isRtl ? 'قبول' : 'JOIN'}
-                </span>
-              </button>
-            )}
-
             <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-white/10">
-              {socialState.friends.length > 0 ? (
-                socialState.friends.slice(0, 6).map((f) => {
-                  const inRoom = squadMates.some((m) => m.name === f.name);
-                  return (
-                    <button
-                      key={f.uid}
-                      type="button"
-                      onClick={() => window.dispatchEvent(new CustomEvent('ashfall:open-friends'))}
-                      className="w-full px-2.5 py-2 flex items-center justify-between gap-2 hover:bg-white/10 transition cursor-pointer text-start"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-7 h-7 shrink-0 rounded-[2px] bg-[#262d36] border border-white/20 flex items-center justify-center font-display font-bold text-xs text-[#f5c542]">
-                          {f.name.slice(0, 1).toUpperCase()}
-                        </div>
-                        <div className="min-w-0 leading-tight">
-                          <div className="text-[11px] font-bold text-[#eef4f8] truncate">{f.name}</div>
-                          <div dir="ltr" className="text-[9px] font-mono-tab text-white/50 truncate">
-                            {inRoom ? (isRtl ? 'في الغرفة' : 'In squad') : f.playerId}
-                          </div>
+              {squadMates.length > 0 ? (
+                squadMates.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => engine.setScreen('online_lobby')}
+                    className="w-full px-2.5 py-2 flex items-center justify-between gap-2 hover:bg-white/10 transition cursor-pointer text-start"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-7 h-7 shrink-0 rounded-[2px] bg-[#262d36] border border-white/20 flex items-center justify-center font-display font-bold text-xs text-[#f5c542]">
+                        {m.name.slice(0, 1).toUpperCase()}
+                      </div>
+                      <div className="min-w-0 leading-tight">
+                        <div className="text-[11px] font-bold text-[#eef4f8] truncate">{m.name}</div>
+                        <div className="text-[9px] font-mono-tab text-white/50 truncate">
+                          {m.team === 'blue' ? (isRtl ? 'الفريق الأزرق' : 'Blue Team') : isRtl ? 'الفريق الأحمر' : 'Red Team'}
                         </div>
                       </div>
-                      {inRoom ? (
-                        <span className="w-2 h-2 rounded-full bg-[#4ade80] shrink-0" />
-                      ) : (
-                        <span className="text-[9px] font-bold text-[#f5c542] shrink-0">
-                          {isRtl ? 'دعوة' : 'INV'}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
+                    </div>
+                    <span className="w-2 h-2 rounded-full bg-[#4ade80] shrink-0" />
+                  </button>
+                ))
               ) : (
                 <div className="px-3 py-4 flex flex-col items-center justify-center text-center gap-2">
                   <UserPlus size={20} className="text-white/35" />
                   <p className="text-[10px] md:text-[11px] leading-snug text-white/65">
-                    {socialState.signedIn
-                      ? isRtl
-                        ? 'أضف أصدقاءك عبر الأيدي للعب معهم أونلاين'
-                        : 'Add friends by Player ID to squad up'
-                      : isRtl
-                        ? 'سجّل الدخول بحساب Google لإضافة الأصدقاء'
-                        : 'Sign in with Google to add friends'}
+                    {isRtl
+                      ? 'أنشئ غرفة أو ادخل بكود الغرفة للعب أونلاين مباشرة بدون حساب'
+                      : 'Create or join a room code to squad up online without an account'}
                   </p>
-                  {!socialState.signedIn && (
-                    <button
-                      type="button"
-                      onClick={() => window.dispatchEvent(new CustomEvent('ashfall:open-auth'))}
-                      className="text-[10px] font-bold text-[#22d3ee] hover:text-white underline underline-offset-2 cursor-pointer"
-                    >
-                      {isRtl ? 'تسجيل الدخول الآن' : 'Sign in now'}
-                    </button>
-                  )}
                 </div>
               )}
             </div>
 
             <button
               type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('ashfall:open-friends'))}
+              onClick={() => engine.setScreen('online_lobby')}
               className="w-full px-2.5 py-2 bg-white/[0.08] hover:bg-white/[0.15] border-t border-white/15 flex items-center justify-center gap-1.5 text-[11px] font-bold text-[#eef4f8] cursor-pointer transition whitespace-nowrap shrink-0"
             >
               <UserPlus size={12} />
-              <span>{isRtl ? 'إضافة أصدقاء' : 'Find friends'}</span>
+              <span>{isRtl ? 'غرف الأونلاين' : 'Squad Rooms'}</span>
             </button>
           </aside>
 
@@ -708,17 +582,13 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
                 <button
                   key={mate ? mate.id : `slot-${idx}`}
                   type="button"
-                  onClick={() =>
-                    mate
-                      ? engine.setScreen('online_lobby')
-                      : window.dispatchEvent(new CustomEvent('ashfall:open-friends'))
-                  }
+                  onClick={() => engine.setScreen('online_lobby')}
                   title={
                     mate
                       ? `${mate.name}${mateOp ? ` · ${mateOp.name}` : ''}`
                       : isRtl
-                        ? 'دعوة صديق'
-                        : 'Invite friend'
+                        ? 'دعوة صديق عبر الغرفة'
+                        : 'Invite friend to room'
                   }
                   className={`h-6 sm:h-7 px-1.5 min-w-[26px] sm:min-w-[28px] rounded-[2px] border flex items-center justify-center gap-1 cursor-pointer transition ${
                     mate
@@ -742,7 +612,7 @@ export function Menus({ engine, hud, settings, layout }: MenusProps) {
           </div>
           <button
             type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('ashfall:open-friends'))}
+            onClick={() => engine.setScreen('online_lobby')}
             className="text-[10px] sm:text-xs font-display font-bold tracking-[0.08em] uppercase text-white/90 hover:text-white cursor-pointer whitespace-nowrap"
           >
             {activeRoom && squadMates.length > 0 ? (

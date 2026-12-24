@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameEngine } from './core/engine';
+import { unlinkGoogleAccount } from './core/firebase';
 import { DEFAULT_SETTINGS, DEFAULT_TOUCH_LAYOUT } from './core/storage';
 import { HEAT_TIERS, HudSnapshot } from './core/types';
-import { AuthGate } from './ui/AuthGate';
 import { HudOverlay } from './ui/HudOverlay';
 import { Menus } from './ui/Menus';
 import { TouchControls } from './ui/TouchControls';
@@ -104,6 +104,7 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
 
   useEffect(() => {
+    void unlinkGoogleAccount();
     const el = mountRef.current;
     if (!el) return;
     const engine = new GameEngine(el, (snap) => setHud(snap));
@@ -145,12 +146,6 @@ export default function App() {
             leftHanded={settings.leftHandedTouch}
           />
           <Menus engine={engine} hud={hud} settings={settings} layout={layout} />
-          <AuthGate
-            engine={engine}
-            language={settings.language}
-            screen={hud.screen}
-            coins={hud.coins}
-          />
         </>
       )}
     </div>
