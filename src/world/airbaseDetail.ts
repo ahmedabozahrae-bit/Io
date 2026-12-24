@@ -13,16 +13,6 @@ export interface AirbaseDetailHandle {
   dispose: () => void;
 }
 
-interface PatrolJet {
-  group: THREE.Group;
-  angle: number;
-  speed: number;
-  radiusX: number;
-  radiusZ: number;
-  altitude: number;
-  bankSign: number;
-}
-
 export function buildAirbaseUltraDetail(
   parent: THREE.Group,
   maxAniso: number
@@ -439,86 +429,22 @@ export function buildAirbaseUltraDetail(
   }
 
   // ------------------------------------------------------------------
-  // 6. Desert Scrub Grass, Multi-Arm Cacti & Layered Horizon Canyon Ridges
+  // 6. Low-Poly Distant Horizon Canyon Silhouettes (outer cacti, outer grass & patrol jets removed for smooth FPS)
   // ------------------------------------------------------------------
-  // Tufted dry scrub grass blades (instanced crossed blades = 1 draw call!)
-  const tuftGeo = trackGeo(new THREE.ConeGeometry(0.18, 0.58, 4));
-  tuftGeo.translate(0, 0.29, 0);
-  const tuftMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.0 })
-  );
-  const tuftCount = 380;
-  const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
-  const tuftCol = new THREE.Color();
-  for (let i = 0; i < tuftCount; i++) {
-    const angle = rand() * Math.PI * 2;
-    const dist = i < 190 ? 40 + rand() * 32 : 70 + rand() * 64;
-    let tx = Math.cos(angle) * dist * 1.25;
-    let tz = Math.sin(angle) * dist * 0.92;
-    // Keep runway clear
-    if (Math.abs(tx) < 58 && Math.abs(tz) < 12) tz += tz >= 0 ? 18 : -18;
-    const sc = 0.7 + rand() * 1.45;
-    dummy.position.set(tx, 0.0, tz);
-    dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
-    dummy.scale.set(sc * (0.8 + rand() * 0.5), sc * (0.6 + rand() * 0.9), sc * 0.6);
-    dummy.updateMatrix();
-    tufts.setMatrixAt(i, dummy.matrix);
-    const tone = rand();
-    tuftCol.setHex(tone < 0.35 ? 0x6f6e44 : tone < 0.7 ? 0x8a7d4a : 0x5c603a);
-    tufts.setColorAt(i, tuftCol);
-  }
-  tufts.instanceMatrix.needsUpdate = true;
-  if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
-  tufts.computeBoundingSphere();
-  detailGroup.add(tufts);
-
-  // Desert Saguaro Cacti silhouettes along outer berm ring
-  const cactusMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x3f5b3a, roughness: 0.88, metalness: 0.02 })
-  );
-  const cStemGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 3.4, 7));
-  const cArmGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.19, 1.35, 6));
-  const cSpots: [number, number][] = [];
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2 + (rand() - 0.5) * 0.18;
-    const rad = 74 + rand() * 34;
-    cSpots.push([Math.cos(a) * rad, Math.sin(a) * rad * 0.82]);
-  }
-  for (const [cx, cz] of cSpots) {
-    const sc = 0.75 + rand() * 0.65;
-    const cg = new THREE.Group();
-    cg.position.set(cx, 0, cz);
-    cg.rotation.y = rand() * Math.PI * 2;
-    cg.scale.setScalar(sc);
-    const stem = new THREE.Mesh(cStemGeo, cactusMat);
-    stem.position.y = 1.7;
-    cg.add(stem);
-    const armL = new THREE.Mesh(cArmGeo, cactusMat);
-    armL.position.set(-0.46, 1.9, 0);
-    armL.rotation.z = 0.52;
-    cg.add(armL);
-    const armR = new THREE.Mesh(cArmGeo, cactusMat);
-    armR.position.set(0.46, 2.25, 0);
-    armR.rotation.z = -0.48;
-    cg.add(armR);
-    detailGroup.add(cg);
-  }
-
-  // Stratified distant canyon cliff wall ring behind mesas for monumental 360° horizon
-  const ridgeGeo = trackGeo(new THREE.CylinderGeometry(18, 34, 34, 7));
+  const ridgeGeo = trackGeo(new THREE.CylinderGeometry(18, 34, 34, 5));
   const ridgeMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x87684b, roughness: 0.99, metalness: 0.0 })
   );
-  const ridgeCount = 26;
+  const ridgeCount = 10;
   const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, ridgeCount);
   const ridgeCol = new THREE.Color();
   for (let i = 0; i < ridgeCount; i++) {
-    const a = (i / ridgeCount) * Math.PI * 2 + (rand() - 0.5) * 0.12;
-    const rad = 165 + rand() * 28;
-    const sx = 1.2 + rand() * 1.4;
-    const sy = 0.6 + rand() * 1.15;
-    const sz = 0.7 + rand() * 0.8;
-    dummy.position.set(Math.cos(a) * rad, sy * 15, Math.sin(a) * rad);
+    const a = (i / ridgeCount) * Math.PI * 2 + (rand() - 0.5) * 0.16;
+    const rad = 112 + rand() * 14;
+    const sx = 1.45 + rand() * 1.1;
+    const sy = 0.55 + rand() * 0.75;
+    const sz = 0.65 + rand() * 0.55;
+    dummy.position.set(Math.cos(a) * rad, sy * 14, Math.sin(a) * rad);
     dummy.rotation.set(0, a + Math.PI / 2, 0);
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
@@ -532,74 +458,14 @@ export function buildAirbaseUltraDetail(
   detailGroup.add(ridges);
 
   // ------------------------------------------------------------------
-  // 7. Two Animated High-Altitude Stealth Patrol Jets + Glowing Contrails
+  // 7. Light Low-Skimming Desert Sand Drift Wisps inside arena
   // ------------------------------------------------------------------
-  const jetMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x2c343d,
-      roughness: 0.44,
-      metalness: 0.78,
-      side: THREE.DoubleSide,
-    })
-  );
-  const burnerMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffaa44 }));
-  const trailMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xf4f8fc,
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false,
-    })
-  );
-  const patrolJets: PatrolJet[] = [];
-  for (let i = 0; i < 2; i++) {
-    const jg = new THREE.Group();
-    const fuselage = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.55, 8.2, 6)), jetMat);
-    fuselage.rotation.x = Math.PI / 2;
-    jg.add(fuselage);
-    const wingShape = new THREE.Shape();
-    wingShape.moveTo(0, -1.6);
-    wingShape.lineTo(-4.8, -3.2);
-    wingShape.lineTo(-0.4, 2.4);
-    wingShape.lineTo(0.4, 2.4);
-    wingShape.lineTo(4.8, -3.2);
-    wingShape.closePath();
-    const wingGeo = trackGeo(new THREE.ShapeGeometry(wingShape));
-    const wing = new THREE.Mesh(wingGeo, jetMat);
-    wing.rotation.x = Math.PI / 2;
-    wing.position.set(0, -0.05, 0.2);
-    jg.add(wing);
-    // Twin glowing afterburners + contrail ribbons
-    for (const bx of [-0.36, 0.36]) {
-      const burn = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 6, 6)), burnerMat);
-      burn.position.set(bx, 0, -4.15);
-      jg.add(burn);
-      const trail = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.24, 34)), trailMat);
-      trail.rotation.x = -Math.PI / 2;
-      trail.position.set(bx * 2.2, 0, -21);
-      jg.add(trail);
-    }
-    detailGroup.add(jg);
-    patrolJets.push({
-      group: jg,
-      angle: i * Math.PI + 0.4,
-      speed: 0.14 + i * 0.04,
-      radiusX: 118 + i * 24,
-      radiusZ: 92 + i * 18,
-      altitude: 42 + i * 11,
-      bankSign: i === 0 ? 1 : -1,
-    });
-  }
-
-  // ------------------------------------------------------------------
-  // 8. Low-Skimming Wind-Blown Desert Sand Drift Wisps
-  // ------------------------------------------------------------------
-  const driftCount = 140;
+  const driftCount = 48;
   const driftPos = new Float32Array(driftCount * 3);
   for (let i = 0; i < driftCount; i++) {
-    driftPos[i * 3] = (rand() - 0.5) * 124;
-    driftPos[i * 3 + 1] = 0.25 + rand() * 1.4;
-    driftPos[i * 3 + 2] = (rand() - 0.5) * 86;
+    driftPos[i * 3] = (rand() - 0.5) * 116;
+    driftPos[i * 3 + 1] = 0.25 + rand() * 1.3;
+    driftPos[i * 3 + 2] = (rand() - 0.5) * 80;
   }
   const wispCanvas = document.createElement('canvas');
   wispCanvas.width = 64;
@@ -655,27 +521,14 @@ export function buildAirbaseUltraDetail(
       puddleMat.opacity = curPuddleOpacity;
       puddleMat.visible = curPuddleOpacity > 0.02;
 
-      // Move high-altitude stealth jets along wide elliptical patrol loops
-      for (let i = 0; i < patrolJets.length; i++) {
-        const j = patrolJets[i];
-        j.angle += dt * j.speed * j.bankSign;
-        const x = Math.cos(j.angle) * j.radiusX;
-        const z = Math.sin(j.angle) * j.radiusZ;
-        const nx = Math.cos(j.angle + 0.03 * j.bankSign) * j.radiusX;
-        const nz = Math.sin(j.angle + 0.03 * j.bankSign) * j.radiusZ;
-        j.group.position.set(x, j.altitude + Math.sin(elapsed * 0.28 + i) * 2.5, z);
-        j.group.lookAt(nx, j.altitude, nz);
-        j.group.rotateZ(j.bankSign * 0.28);
-      }
-
       // Blow low-altitude desert sand drift wisps across tarmac
       const driftSpeed = (3.4 + windStrength * 10.5) * dt;
       const arr = driftGeo.attributes.position.array as Float32Array;
       for (let i = 0; i < driftCount; i++) {
         let px = arr[i * 3] + driftSpeed;
         let pz = arr[i * 3 + 2] + driftSpeed * 0.22;
-        if (px > 62) px -= 124;
-        if (pz > 43) pz -= 86;
+        if (px > 58) px -= 116;
+        if (pz > 40) pz -= 80;
         arr[i * 3] = px;
         arr[i * 3 + 2] = pz;
       }

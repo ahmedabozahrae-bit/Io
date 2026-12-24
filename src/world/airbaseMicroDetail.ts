@@ -26,18 +26,6 @@ interface PlumeParticle {
   baseScale: number;
 }
 
-interface Hawk {
-  group: THREE.Group;
-  wingL: THREE.Mesh;
-  wingR: THREE.Mesh;
-  angle: number;
-  speed: number;
-  radX: number;
-  radZ: number;
-  alt: number;
-  phase: number;
-}
-
 export function buildAirbaseMicroDetail(
   parent: THREE.Group,
   physics: PhysicsWorld,
@@ -671,65 +659,7 @@ export function buildAirbaseMicroDetail(
   reflectors.computeBoundingSphere();
   g.add(reflectors);
 
-  // (e) 320 dry desert tumbleweeds & thorn-shrub mounds
-  const shrubGeo = trackGeo(new THREE.DodecahedronGeometry(0.42, 0));
-  const shrubMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.98 }));
-  const shrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, 320);
-  for (let i = 0; i < 320; i++) {
-    const a = rand() * Math.PI * 2;
-    const rad = 52 + rand() * 76;
-    let x = Math.cos(a) * rad * 1.15;
-    let z = Math.sin(a) * rad * 0.9;
-    if (Math.abs(x) < 62 && Math.abs(z) < 14) z += z >= 0 ? 20 : -20;
-    const sc = 0.55 + rand() * 1.15;
-    dummy.position.set(x, sc * 0.24, z);
-    dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
-    dummy.scale.set(sc * 1.2, sc * 0.72, sc * 1.15);
-    dummy.updateMatrix();
-    shrubs.setMatrixAt(i, dummy.matrix);
-    const tone = rand();
-    cTmp.setHex(tone < 0.33 ? 0x6c653e : tone < 0.66 ? 0x8d7b52 : 0x4f5637);
-    shrubs.setColorAt(i, cTmp);
-  }
-  shrubs.instanceMatrix.needsUpdate = true;
-  if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
-  shrubs.computeBoundingSphere();
-  g.add(shrubs);
-
-  // ------------------------------------------------------------------
-  // 8. Soaring Flock of 7 Desert Hawks Circling High Thermal Currents
-  // ------------------------------------------------------------------
-  const hawkMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x26201a, roughness: 0.9, side: THREE.DoubleSide })
-  );
-  const hBodyGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.65, 5));
-  const hWingGeo = trackGeo(new THREE.PlaneGeometry(0.95, 0.28));
-  const hawks: Hawk[] = [];
-  for (let i = 0; i < 7; i++) {
-    const hg = new THREE.Group();
-    const bd = new THREE.Mesh(hBodyGeo, hawkMat);
-    bd.rotation.x = Math.PI / 2;
-    hg.add(bd);
-    const wl = new THREE.Mesh(hWingGeo, hawkMat);
-    wl.rotation.x = -Math.PI / 2;
-    wl.position.set(-0.48, 0, 0);
-    const wr = new THREE.Mesh(hWingGeo, hawkMat);
-    wr.rotation.x = -Math.PI / 2;
-    wr.position.set(0.48, 0, 0);
-    hg.add(wl, wr);
-    g.add(hg);
-    hawks.push({
-      group: hg,
-      wingL: wl,
-      wingR: wr,
-      angle: (i / 7) * Math.PI * 2,
-      speed: 0.28 + rand() * 0.14,
-      radX: 28 + rand() * 34,
-      radZ: 22 + rand() * 28,
-      alt: 24 + rand() * 16,
-      phase: rand() * Math.PI * 2,
-    });
-  }
+  // (Exterior tumbleweed shrub mounds & soaring sky hawks removed for smoother combat FPS)
 
   return {
     update: (dt: number, elapsed: number, rainIntensity: number, windStrength: number) => {
@@ -790,23 +720,6 @@ export function buildAirbaseMicroDetail(
         stArr[i * 3 + 2] = p.z;
       }
       steamGeo.attributes.position.needsUpdate = true;
-
-      // Soaring desert hawks with natural glide + occasional flap
-      for (let i = 0; i < hawks.length; i++) {
-        const h = hawks[i];
-        h.angle += dt * h.speed;
-        const x = Math.cos(h.angle) * h.radX;
-        const z = Math.sin(h.angle) * h.radZ;
-        const nx = Math.cos(h.angle + 0.05) * h.radX;
-        const nz = Math.sin(h.angle + 0.05) * h.radZ;
-        const bob = Math.sin(elapsed * 0.7 + h.phase) * 1.4;
-        h.group.position.set(x, h.alt + bob, z);
-        h.group.lookAt(nx, h.alt + bob, nz);
-        h.group.rotateZ(0.24);
-        const flap = Math.sin(elapsed * 2.2 + h.phase) > 0.72 ? Math.sin(elapsed * 14 + h.phase) * 0.42 : 0.08;
-        h.wingL.rotation.z = flap;
-        h.wingR.rotation.z = -flap;
-      }
     },
     dispose: () => {
       parent.remove(g);

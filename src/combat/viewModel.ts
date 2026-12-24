@@ -59,6 +59,7 @@ interface WeaponRig {
   boltRestZ: number;
   hipPos: THREE.Vector3;
   adsPos: THREE.Vector3;
+  hipRot?: THREE.Euler;
   leftHandRestPos: THREE.Vector3;
   leftHandRestRot: THREE.Euler;
   rightHandRestPos: THREE.Vector3;
@@ -256,6 +257,9 @@ export class ViewModelRig {
   private magReleaseT = 0;
   private swayX = 0;
   private swayY = 0;
+  private smoothSwayX = 0;
+  private smoothSwayY = 0;
+  private swayRoll = 0;
   private bobPhase = 0;
   private landDip = 0;
   private reloadActive = false;
@@ -274,6 +278,13 @@ export class ViewModelRig {
     this.recoilPivot = new THREE.Group();
     this.root.add(this.swayPivot);
     this.swayPivot.add(this.recoilPivot);
+    // Warm sunlit desert bounce + subtle sky rim fill scoped strictly to the viewmodel (~1.3m radius, no shadows)
+    const vmSunBounce = new THREE.PointLight(0xffdfba, 0.48, 1.35, 1.8);
+    vmSunBounce.position.set(-0.24, 0.14, -0.14);
+    this.root.add(vmSunBounce);
+    const vmSkyRim = new THREE.PointLight(0xb2d8ff, 0.2, 1.3, 2.0);
+    vmSkyRim.position.set(0.28, 0.26, -0.26);
+    this.root.add(vmSkyRim);
     camera.add(this.root);
 
     const gloveMaps = getGlovePbrMaps();
@@ -379,17 +390,18 @@ export class ViewModelRig {
       bumpMap: armSkinMaps.bumpMap,
       bumpScale: 0.011,
       roughnessMap: armSkinMaps.roughnessMap,
-      roughness: 0.56,
+      roughness: 0.52,
       metalness: 0.02,
-      sheen: 0.34,
-      sheenRoughness: 0.65,
-      sheenColor: new THREE.Color(0xffd2b5),
-      emissive: 0x2d0c06,
-      emissiveIntensity: 0.08,
+      sheen: 0.42,
+      sheenRoughness: 0.58,
+      sheenColor: new THREE.Color(0xffdac0),
+      emissive: 0x3a1c0e,
+      emissiveIntensity: 0.055,
+      envMapIntensity: 1.05,
     });
     this.skinCreaseMat = new THREE.MeshStandardMaterial({
-      color: 0x8e593b,
-      roughness: 0.86,
+      color: 0x8a5b40,
+      roughness: 0.84,
       metalness: 0.01,
     });
     this.boneMat = new THREE.MeshStandardMaterial({
@@ -403,15 +415,15 @@ export class ViewModelRig {
       color: 0xc89a7e,
       bumpMap: armSkinMaps.bumpMap,
       bumpScale: 0.006,
-      roughness: 0.56,
+      roughness: 0.54,
       metalness: 0.02,
     });
     this.nailMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdfbaa5,
-      roughness: 0.24,
+      color: 0xe4bfa8,
+      roughness: 0.2,
       metalness: 0.02,
-      clearcoat: 0.82,
-      clearcoatRoughness: 0.14,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
     });
     this.nailTipMat = new THREE.MeshStandardMaterial({
       color: 0xf1e6da,
@@ -1057,14 +1069,25 @@ export class ViewModelRig {
     cuffStuds.computeBoundingSphere();
     arm.add(cuffStuds);
 
-    // Anatomically tapered bare forearm anchored EXACTLY at the wrist (0, -0.005, 0.158)
-    // Angled outward & down in rotated vertical rifle-grip frame so elbows sweep naturally to shoulders!
-    const forearmGeo = new THREE.CylinderGeometry(0.068, 0.0415, 0.62, 32);
+    // Sculpted anatomical bare forearm (LatheGeometry with tapered wrist, pronator fullness & muscular brachioradialis curve)
+    // Anchored at wrist (0, -0.005, 0.158) and angled cleanly toward bottom-screen shoulder pockets like Standoff 2!
+    const forearmPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.0385, 0.0),
+      new THREE.Vector2(0.0398, 0.04),
+      new THREE.Vector2(0.0432, 0.095),
+      new THREE.Vector2(0.0495, 0.16),
+      new THREE.Vector2(0.0568, 0.235),
+      new THREE.Vector2(0.0638, 0.32),
+      new THREE.Vector2(0.0672, 0.40),
+      new THREE.Vector2(0.0702, 0.50),
+      new THREE.Vector2(0.0725, 0.62),
+    ];
+    const forearmGeo = new THREE.LatheGeometry(forearmPts, 36);
     forearmGeo.rotateX(Math.PI / 2);
-    forearmGeo.translate(0, 0, 0.31);
     const forearm = new THREE.Mesh(forearmGeo, this.skinMat);
+    forearm.scale.set(0.94, 1.04, 1.0);
     forearm.position.set(0, -0.005, 0.158);
-    forearm.rotation.set(isRight ? -0.24 : -0.14, isRight ? 0.24 : -0.08, 0);
+    forearm.rotation.set(isRight ? -0.26 : -0.18, isRight ? 0.26 : -0.1, 0);
     arm.add(forearm);
 
     // Internal articulating Radius & Ulna forearm bones with wrist styloid heads (rotate subtly on pronation/recoil)
@@ -1083,29 +1106,29 @@ export class ViewModelRig {
     forearm.add(ruGroup);
     this.radiusUlnaPivots.push({ group: ruGroup, isRight });
 
-    // Sculpted brachioradialis muscular ridge attached to forearm so it tracks perfectly at any angle
-    const muscleContour = new THREE.Mesh(new THREE.SphereGeometry(0.041, 20, 14), this.skinMat);
-    muscleContour.scale.set(0.84, 0.68, 3.6);
-    muscleContour.position.set(s * 0.012, 0.012, 0.22);
+    // Subtle brachioradialis muscular ridge blending smoothly into the sculpted forearm profile
+    const muscleContour = new THREE.Mesh(new THREE.SphereGeometry(0.039, 20, 14), this.skinMat);
+    muscleContour.scale.set(0.8, 0.64, 3.8);
+    muscleContour.position.set(s * 0.011, 0.013, 0.25);
     forearm.add(muscleContour);
 
     // Subtle dorsal tendon ridge leading down from wrist
-    const tendon = new THREE.Mesh(new THREE.CapsuleGeometry(0.0055, 0.14, 6, 10), this.skinMat);
+    const tendon = new THREE.Mesh(new THREE.CapsuleGeometry(0.0048, 0.145, 6, 10), this.skinMat);
     tendon.rotation.x = Math.PI / 2;
-    tendon.position.set(s * 0.008, 0.036, 0.09);
+    tendon.position.set(s * 0.007, 0.035, 0.095);
     forearm.add(tendon);
 
-    // Rolled-up dark-navy tactical combat shirt sleeve cuff matching FID operator (Archie)!
-    const rolledCuff1 = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.014, 10, 24), this.sleeveMat);
-    rolledCuff1.position.set(0, 0, 0.34);
-    const rolledCuff2 = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.017, 10, 24), this.sleeveMat);
-    rolledCuff2.position.set(0, 0, 0.372);
+    // Rolled-up dark-navy tactical combat shirt sleeve pushed cleanly back to z = 0.42 so sunlit bare forearm frames the weapon!
+    const rolledCuff1 = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.013, 10, 24), this.sleeveMat);
+    rolledCuff1.position.set(0, 0, 0.42);
+    const rolledCuff2 = new THREE.Mesh(new THREE.TorusGeometry(0.073, 0.016, 10, 24), this.sleeveMat);
+    rolledCuff2.position.set(0, 0, 0.452);
     const shirtSleeve = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.082, 0.067, 0.28, 26),
+      new THREE.CylinderGeometry(0.086, 0.072, 0.28, 26),
       this.sleeveMat
     );
     shirtSleeve.rotation.x = Math.PI / 2;
-    shirtSleeve.position.set(0, 0, 0.51);
+    shirtSleeve.position.set(0, 0, 0.59);
     forearm.add(rolledCuff1, rolledCuff2, shirtSleeve);
 
     // Compact tactical forearm tech rail seated FLUSH on outer forearm surface (mythic/heavy operators)
@@ -1118,8 +1141,8 @@ export class ViewModelRig {
     this.handExoParts.push(exoRail);
     this.handPulseParts.push(exoGlow);
 
-    // Photorealistic skin veins, 420 micro-hairs, 160 nylon stitches, knuckle rivets, paracord bracelet & watch sapphire dome
-    addHandMicroDetail(arm, wrist, isRight, this.steelMat, this.secondaryMat, this.skinMat);
+    // Photorealistic skin veins, 780 micro-hairs (mounted flush on sculpted forearm!), cuff & backhand stitches, rivets, paracord bracelet & watch dome
+    addHandMicroDetail(arm, wrist, isRight, this.steelMat, this.secondaryMat, this.skinMat, forearm);
 
     // Evolvable articulated joint hardware (Tier 1..4: hinges, telescoping servo pistons, exo plates, cyber conduits)
     const evoRig = buildHandEvolutionRig(arm, wrist, fingers, thumb, isRight, this.steelMat);
@@ -1401,12 +1424,13 @@ export class ViewModelRig {
       root, mag, bolt, muzzle, tierStrips,
       magRestPos: mag.position.clone(),
       boltRestZ: bolt.position.z,
-      hipPos: new THREE.Vector3(0.16, -0.155, -0.25),
-      adsPos: new THREE.Vector3(0, -0.076, -0.24),
-      rightHandRestPos: new THREE.Vector3(0.042, -0.078, 0.052),
-      rightHandRestRot: new THREE.Euler(0.22, -0.14, -1.24),
-      leftHandRestPos: new THREE.Vector3(-0.056, -0.024, -0.275),
-      leftHandRestRot: new THREE.Euler(0.14, -0.18, 0.88),
+      hipPos: new THREE.Vector3(0.172, -0.146, -0.208),
+      adsPos: new THREE.Vector3(0, -0.076, -0.235),
+      hipRot: new THREE.Euler(0.016, 0.044, -0.028),
+      rightHandRestPos: new THREE.Vector3(0.039, -0.076, 0.046),
+      rightHandRestRot: new THREE.Euler(0.22, -0.12, -1.26),
+      leftHandRestPos: new THREE.Vector3(-0.046, -0.028, -0.266),
+      leftHandRestRot: new THREE.Euler(0.16, -0.24, 1.06),
     };
   }
 
@@ -1494,12 +1518,13 @@ export class ViewModelRig {
       root, mag, bolt, muzzle, tierStrips,
       magRestPos: mag.position.clone(),
       boltRestZ: bolt.position.z,
-      hipPos: new THREE.Vector3(0.165, -0.162, -0.245),
-      adsPos: new THREE.Vector3(0, -0.054, -0.24),
-      rightHandRestPos: new THREE.Vector3(0.044, -0.076, 0.076),
-      rightHandRestRot: new THREE.Euler(0.28, -0.12, -1.24),
-      leftHandRestPos: new THREE.Vector3(-0.058, -0.04, -0.265),
-      leftHandRestRot: new THREE.Euler(0.12, -0.2, 1.12),
+      hipPos: new THREE.Vector3(0.178, -0.154, -0.208),
+      adsPos: new THREE.Vector3(0, -0.054, -0.235),
+      hipRot: new THREE.Euler(0.014, 0.046, -0.026),
+      rightHandRestPos: new THREE.Vector3(0.042, -0.074, 0.072),
+      rightHandRestRot: new THREE.Euler(0.28, -0.12, -1.26),
+      leftHandRestPos: new THREE.Vector3(-0.048, -0.044, -0.262),
+      leftHandRestRot: new THREE.Euler(0.14, -0.22, 1.18),
       isShotgun: true,
     };
   }
@@ -1562,12 +1587,13 @@ export class ViewModelRig {
       root, mag, bolt, muzzle, tierStrips,
       magRestPos: mag.position.clone(),
       boltRestZ: bolt.position.z,
-      hipPos: new THREE.Vector3(0.15, -0.15, -0.24),
-      adsPos: new THREE.Vector3(0, -0.068, -0.22),
-      rightHandRestPos: new THREE.Vector3(0.04, -0.072, 0.034),
-      rightHandRestRot: new THREE.Euler(0.2, -0.15, -1.26),
-      leftHandRestPos: new THREE.Vector3(-0.048, -0.036, -0.215),
-      leftHandRestRot: new THREE.Euler(0.16, -0.22, 0.96),
+      hipPos: new THREE.Vector3(0.158, -0.142, -0.198),
+      adsPos: new THREE.Vector3(0, -0.068, -0.215),
+      hipRot: new THREE.Euler(0.018, 0.048, -0.028),
+      rightHandRestPos: new THREE.Vector3(0.036, -0.07, 0.03),
+      rightHandRestRot: new THREE.Euler(0.2, -0.14, -1.28),
+      leftHandRestPos: new THREE.Vector3(-0.04, -0.04, -0.206),
+      leftHandRestRot: new THREE.Euler(0.18, -0.28, 1.08),
     };
   }
 
@@ -1660,12 +1686,13 @@ export class ViewModelRig {
       root, mag, bolt, muzzle, tierStrips,
       magRestPos: mag.position.clone(),
       boltRestZ: bolt.position.z,
-      hipPos: new THREE.Vector3(0.16, -0.158, -0.25),
+      hipPos: new THREE.Vector3(0.172, -0.15, -0.208),
       adsPos: new THREE.Vector3(0, -0.078, -0.16),
-      rightHandRestPos: new THREE.Vector3(0.042, -0.076, 0.062),
-      rightHandRestRot: new THREE.Euler(0.24, -0.14, -1.24),
-      leftHandRestPos: new THREE.Vector3(-0.056, -0.024, -0.3),
-      leftHandRestRot: new THREE.Euler(0.14, -0.18, 0.94),
+      hipRot: new THREE.Euler(0.014, 0.04, -0.024),
+      rightHandRestPos: new THREE.Vector3(0.039, -0.074, 0.056),
+      rightHandRestRot: new THREE.Euler(0.24, -0.12, -1.26),
+      leftHandRestPos: new THREE.Vector3(-0.046, -0.028, -0.292),
+      leftHandRestRot: new THREE.Euler(0.16, -0.24, 1.08),
       hideOnFullAds: true,
     };
   }
@@ -1734,12 +1761,13 @@ export class ViewModelRig {
       root, mag, bolt, muzzle, tierStrips,
       magRestPos: mag.position.clone(),
       boltRestZ: 0,
-      hipPos: new THREE.Vector3(0.195, -0.155, -0.24),
+      hipPos: new THREE.Vector3(0.204, -0.148, -0.21),
       adsPos: new THREE.Vector3(0.068, -0.068, -0.18),
-      rightHandRestPos: new THREE.Vector3(0.054, -0.062, -0.04),
-      rightHandRestRot: new THREE.Euler(0.18, -0.14, -1.18),
-      leftHandRestPos: new THREE.Vector3(-0.074, -0.034, -0.34),
-      leftHandRestRot: new THREE.Euler(0.14, -0.2, 1.02),
+      hipRot: new THREE.Euler(0.012, 0.038, -0.02),
+      rightHandRestPos: new THREE.Vector3(0.052, -0.062, -0.036),
+      rightHandRestRot: new THREE.Euler(0.18, -0.14, -1.2),
+      leftHandRestPos: new THREE.Vector3(-0.068, -0.036, -0.325),
+      leftHandRestRot: new THREE.Euler(0.16, -0.22, 1.06),
       hideOnFullAds: true,
     };
   }
@@ -1842,7 +1870,7 @@ export class ViewModelRig {
 
       // Show high-detail Standoff 2 fingerless pebbled-leather gloves with exposed skin fingers & fingernails!
       this.skinMat.color.setHex(operatorId === 'eternity' || operatorId === 'nemesis' ? 0xe0d2ca : 0xffffff);
-      this.skinMat.roughness = 0.56;
+      this.skinMat.roughness = 0.52;
       this.skinMat.metalness = 0.02;
       this.setFullFingerMode(false);
 
@@ -1908,7 +1936,7 @@ export class ViewModelRig {
     this.opVisorMat.emissiveIntensity = 0.4;
     this.opWatchTickMat.color.setHex(0x22d3ee);
     this.skinMat.color.setHex(0xffffff);
-    this.skinMat.roughness = 0.56;
+    this.skinMat.roughness = 0.52;
     this.skinMat.metalness = 0.02;
     this.setFullFingerMode(false);
     for (const part of this.handExoParts) part.visible = false;
@@ -2074,61 +2102,71 @@ export class ViewModelRig {
     const hideForScope = !!rig.hideOnFullAds && this.adsBlend > 0.88;
     this.swayPivot.visible = !hideForScope;
 
-    this.recoilZ = THREE.MathUtils.damp(this.recoilZ, 0, 15, dt);
-    this.recoilPitch = THREE.MathUtils.damp(this.recoilPitch, 0, 13, dt);
-    this.recoilRoll = THREE.MathUtils.damp(this.recoilRoll, 0, 12, dt);
+    this.recoilZ = THREE.MathUtils.damp(this.recoilZ, 0, 14, dt);
+    this.recoilPitch = THREE.MathUtils.damp(this.recoilPitch, 0, 12.5, dt);
+    this.recoilRoll = THREE.MathUtils.damp(this.recoilRoll, 0, 11.5, dt);
     this.boltKick = THREE.MathUtils.damp(this.boltKick, 0, 22, dt);
-    this.triggerPull = THREE.MathUtils.damp(this.triggerPull, 0, 17, dt);
+    this.triggerPull = THREE.MathUtils.damp(this.triggerPull, 0, 18, dt);
     this.shotPulse = THREE.MathUtils.damp(this.shotPulse, 0, 9.5, dt);
     this.magReleaseT = THREE.MathUtils.damp(this.magReleaseT, 0, 4.2, dt);
-    this.swayX = THREE.MathUtils.damp(this.swayX, 0, 12, dt);
-    this.swayY = THREE.MathUtils.damp(this.swayY, 0, 12, dt);
+    this.swayX = THREE.MathUtils.damp(this.swayX, 0, 11, dt);
+    this.swayY = THREE.MathUtils.damp(this.swayY, 0, 11, dt);
+    // Second-order silky sway smoothing so fast mouse flicks & touch drags feel weighty like Standoff 2
+    this.smoothSwayX = THREE.MathUtils.damp(this.smoothSwayX, this.swayX, 16, dt);
+    this.smoothSwayY = THREE.MathUtils.damp(this.smoothSwayY, this.swayY, 16, dt);
+    this.swayRoll = THREE.MathUtils.damp(this.swayRoll, this.smoothSwayX * 1.45, 14, dt);
     this.landDip = THREE.MathUtils.damp(this.landDip, 0, 10, dt);
 
     const strafe = opts.strafeRatio ?? 0;
     const fwd = opts.fwdRatio ?? 0;
     const vVel = opts.verticalVel ?? 0;
     const motionDamp = opts.reduceMotion ? 0.15 : 1;
-    this.strafeRoll = THREE.MathUtils.damp(this.strafeRoll, -strafe * 0.085 * (1 - this.adsBlend * 0.65) * motionDamp, 10, dt);
-    this.strafeShiftX = THREE.MathUtils.damp(this.strafeShiftX, -strafe * 0.022 * (1 - this.adsBlend * 0.72) * motionDamp, 10, dt);
-    this.airLagY = THREE.MathUtils.damp(this.airLagY, THREE.MathUtils.clamp(-vVel * 0.006, -0.045, 0.045) * motionDamp, 9, dt);
+    this.strafeRoll = THREE.MathUtils.damp(this.strafeRoll, -strafe * 0.075 * (1 - this.adsBlend * 0.68) * motionDamp, 10, dt);
+    this.strafeShiftX = THREE.MathUtils.damp(this.strafeShiftX, -strafe * 0.02 * (1 - this.adsBlend * 0.74) * motionDamp, 10, dt);
+    this.airLagY = THREE.MathUtils.damp(this.airLagY, THREE.MathUtils.clamp(-vVel * 0.0055, -0.04, 0.04) * motionDamp, 9, dt);
 
     if (this.flashTimer > 0) {
       this.flashTimer -= dt;
       if (this.flashTimer <= 0) this.muzzleFlash.visible = false;
     }
 
-    const bobScale = (opts.reduceMotion ? 0.15 : 1 - this.adsBlend * 0.74) * (1 - this.crouchBlend * 0.25);
+    const bobScale = (opts.reduceMotion ? 0.15 : 1 - this.adsBlend * 0.76) * (1 - this.crouchBlend * 0.25);
     if (opts.grounded && opts.moveSpeedRatio > 0.08 && !opts.isSliding) {
-      this.bobPhase += dt * (opts.isSprinting ? 12.2 : opts.isCrouching ? 5.6 : 8.2) * opts.moveSpeedRatio;
+      this.bobPhase += dt * (opts.isSprinting ? 12.0 : opts.isCrouching ? 5.6 : 8.2) * opts.moveSpeedRatio;
     }
-    const breathX = Math.sin(this.idleTime * 1.15) * 0.0028 * (1 - this.adsBlend * 0.6) * motionDamp;
-    const breathY = Math.cos(this.idleTime * 2.3) * 0.0024 * (1 - this.adsBlend * 0.6) * motionDamp;
-    const bobX = Math.sin(this.bobPhase) * 0.0125 * bobScale * opts.moveSpeedRatio;
-    const bobY = Math.abs(Math.cos(this.bobPhase)) * 0.0145 * bobScale * opts.moveSpeedRatio;
-    const bobRoll = Math.cos(this.bobPhase) * 0.024 * bobScale * opts.moveSpeedRatio;
+    const breathX = Math.sin(this.idleTime * 1.1) * 0.0024 * (1 - this.adsBlend * 0.65) * motionDamp;
+    const breathY = Math.cos(this.idleTime * 2.2) * 0.002 * (1 - this.adsBlend * 0.65) * motionDamp;
+    const bobX = Math.sin(this.bobPhase) * 0.0115 * bobScale * opts.moveSpeedRatio;
+    const bobY = Math.abs(Math.cos(this.bobPhase)) * 0.013 * bobScale * opts.moveSpeedRatio;
+    const bobRoll = Math.cos(this.bobPhase) * 0.022 * bobScale * opts.moveSpeedRatio;
 
     this._tmpPos.copy(rig.hipPos).lerp(rig.adsPos, this.adsBlend);
-    this._tmpPos.x += this.swayX * (1 - this.adsBlend * 0.72) + bobX + this.strafeShiftX + breathX + this.slideBlend * -0.025;
+    this._tmpPos.x += this.smoothSwayX * (1 - this.adsBlend * 0.74) + bobX + this.strafeShiftX + breathX + this.slideBlend * -0.024;
     this._tmpPos.y +=
-      this.swayY * (1 - this.adsBlend * 0.72) -
+      this.smoothSwayY * (1 - this.adsBlend * 0.74) -
       bobY +
       breathY +
       this.airLagY -
       this.landDip -
       switchDrop -
-      this.sprintBlend * 0.06 -
-      this.slideBlend * 0.032;
-    this._tmpPos.z += this.recoilZ + fwd * 0.012 * (1 - this.adsBlend * 0.5) * motionDamp;
+      this.sprintBlend * 0.056 -
+      this.slideBlend * 0.03;
+    this._tmpPos.z += this.recoilZ + fwd * 0.01 * (1 - this.adsBlend * 0.5) * motionDamp;
     this.swayPivot.position.copy(this._tmpPos);
 
+    const hipScale = 1 - this.adsBlend;
+    const hipPitch = (rig.hipRot?.x ?? 0) * hipScale;
+    const hipYaw = (rig.hipRot?.y ?? 0) * hipScale;
+    const hipRoll = (rig.hipRot?.z ?? 0) * hipScale;
     this.recoilPivot.rotation.set(
-      this.recoilPitch - this.sprintBlend * 0.28 - switchCant * 0.75 + bobY * 0.85,
-      this.sprintBlend * 0.34 - this.strafeShiftX * 1.4,
-      this.recoilRoll +
+      hipPitch + this.recoilPitch - this.sprintBlend * 0.28 - switchCant * 0.75 + bobY * 0.8 - this.smoothSwayY * 0.55 * hipScale,
+      hipYaw + this.sprintBlend * 0.34 - this.strafeShiftX * 1.35 + this.smoothSwayX * 0.85 * hipScale,
+      hipRoll +
+        this.recoilRoll +
         this.strafeRoll +
+        this.swayRoll * hipScale +
         bobRoll +
-        this.slideBlend * -0.34 * (1 - this.adsBlend * 0.75) +
+        this.slideBlend * -0.32 * (1 - this.adsBlend * 0.75) +
         this.sprintBlend * -0.14 -
         switchCant * 0.42
     );
@@ -2153,15 +2191,15 @@ export class ViewModelRig {
     let rWristX =
       this.recoilPitch * 1.15 -
       switchCant * 0.28 +
-      this.swayY * 2.2 +
+      this.smoothSwayY * 2.1 +
       this.sprintBlend * -0.16 -
       this.magReleaseT * 0.06;
-    let rWristY = -this.swayX * 1.6 - strafe * 0.08 + this.shotPulse * 0.04;
+    let rWristY = -this.smoothSwayX * 1.5 - strafe * 0.08 + this.shotPulse * 0.04;
     let rWristZ =
       (this.reloadActive ? 0.14 : 0) +
       this.strafeRoll * 0.7 +
       this.recoilRoll * 0.9 +
-      this.swayX * 1.1 +
+      this.smoothSwayX * 1.05 +
       this.magReleaseT * 0.08;
 
     if (flexActive) {
@@ -2275,8 +2313,8 @@ export class ViewModelRig {
     rig.mag.rotation.set(0, 0, 0);
 
     // Left wrist braces down slightly against muzzle climb on every shot!
-    let lWristX = this.swayY * 2.0 + this.sprintBlend * -0.16 - this.shotPulse * 0.08;
-    let lWristY = -this.swayX * 1.4;
+    let lWristX = this.smoothSwayY * 1.9 + this.sprintBlend * -0.16 - this.shotPulse * 0.08;
+    let lWristY = -this.smoothSwayX * 1.35;
     let lWristZ = this.strafeRoll * 0.55 + this.sprintBlend * 0.12;
     const lClamp = this.shotPulse * 0.16 + this.adsBlend * 0.06;
     let lfC1 = (rig.isShotgun ? -0.62 : -0.52) - lClamp + breathWave * 0.4;
@@ -2646,7 +2684,10 @@ export class ViewModelRig {
           c3 = THREE.MathUtils.lerp(c3, -0.82, wave);
         }
       } else {
-        c1 += Math.sin(this.idleTime * 2.15 + i * 0.65) * 0.026 + i * lfStagger;
+        // Subtle organic anatomical curl asymmetry across index -> middle -> ring -> pinky (never robotic!)
+        const asym = i === 0 ? -0.06 : i === 1 ? -0.02 : i === 2 ? 0.03 : 0.08;
+        c1 += asym + Math.sin(this.idleTime * 2.1 + i * 0.72) * 0.022 + i * lfStagger;
+        c2 += asym * 0.65;
       }
       this.dampFinger(this.leftHand.fingers[i], c1, c2, c3, 24, dt, (i - 1.5) * lfSplayScale, 0);
     }

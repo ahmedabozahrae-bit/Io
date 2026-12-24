@@ -24,89 +24,107 @@ export function addHandMicroDetail(
   isRight: boolean,
   steelMat: THREE.Material,
   darkMat: THREE.Material,
-  skinMat: THREE.MeshStandardMaterial
+  skinMat: THREE.MeshStandardMaterial,
+  forearm?: THREE.Object3D
 ): void {
   const s = isRight ? 1 : -1;
   const rand = seededRand(isRight ? 7001 : 7002);
   const dummy = new THREE.Object3D();
+  const skinTarget: THREE.Object3D = forearm ?? arm;
+  const zOffset = forearm ? 0 : 0.158;
 
-  // 1. Subcutaneous forearm veins (subtle translucent dorsal channels flush along bare skin z = 0.13..0.28)
-  const veinColor = new THREE.Color(skinMat.color).lerp(new THREE.Color(0x2d4a58), 0.42);
+  // Sculpted forearm radial lookup matching anatomical LatheGeometry profile
+  const forearmRadiusAt = (lz: number): number => {
+    const t = THREE.MathUtils.clamp(lz / 0.62, 0, 1);
+    if (t < 0.12) return THREE.MathUtils.lerp(0.039, 0.0425, t / 0.12);
+    if (t < 0.36) return THREE.MathUtils.lerp(0.0425, 0.0565, (t - 0.12) / 0.24);
+    if (t < 0.62) return THREE.MathUtils.lerp(0.0565, 0.0665, (t - 0.36) / 0.26);
+    return THREE.MathUtils.lerp(0.0665, 0.0725, (t - 0.62) / 0.38);
+  };
+
+  // 1. Subcutaneous forearm veins (flush along angled sculpted bare forearm skin)
+  const veinColor = new THREE.Color(skinMat.color).lerp(new THREE.Color(0x3b5862), 0.36);
   const veinMat = new THREE.MeshStandardMaterial({
     color: veinColor,
-    roughness: 0.62,
-    metalness: 0.04,
+    roughness: 0.58,
+    metalness: 0.03,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.28,
   });
-  const veinOffsets: [number, number, number, number][] = [
-    [s * -0.015, 0.036, 0.132, 0.19],
-    [s * 0.006, 0.037, 0.142, 0.24],
-    [s * 0.022, 0.031, 0.152, -0.14],
-    [s * -0.026, 0.026, 0.16, 0.31],
+  const veinOffsets: [number, number, number][] = [
+    [s * -0.28, 0.01, 0.19],
+    [s * 0.08, 0.02, 0.24],
+    [s * 0.42, 0.03, -0.14],
+    [s * -0.58, 0.02, 0.31],
   ];
-  for (const [vx, vy, vz, rz] of veinOffsets) {
-    const pts = [
-      new THREE.Vector3(vx, vy, vz),
-      new THREE.Vector3(vx + s * (0.0045 * Math.sin(rz * 10)), vy + 0.0022, vz + 0.048),
-      new THREE.Vector3(vx - s * 0.0032, vy + 0.0042, vz + 0.096),
-      new THREE.Vector3(vx + s * 0.0025, vy + 0.0062, vz + 0.145),
-    ];
+  for (const [angBase, zStart, rz] of veinOffsets) {
+    const pts: THREE.Vector3[] = [];
+    for (let p = 0; p < 4; p++) {
+      const lz = zStart + p * 0.065;
+      const r = forearmRadiusAt(lz) - 0.0004;
+      const a = angBase + (p % 2 === 1 ? s * 0.08 * Math.sin(rz * 10) : -s * 0.04);
+      pts.push(new THREE.Vector3(Math.sin(a) * r, Math.cos(a) * r, lz + zOffset));
+    }
     const curve = new THREE.CatmullRomCurve3(pts);
-    const vein = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.00145, 6, false), veinMat);
-    arm.add(vein);
+    const vein = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.0014, 6, false), veinMat);
+    skinTarget.add(vein);
   }
 
   // 2. 780 Instanced ultra-fine forearm micro-hairs catching grazing sunlight (1 draw call!)
-  const hairGeo = new THREE.BoxGeometry(0.00048, 0.00048, 0.008);
+  const hairGeo = new THREE.BoxGeometry(0.00048, 0.00048, 0.0085);
   const hairMat = new THREE.MeshStandardMaterial({
-    color: 0x2a1f16,
-    roughness: 0.85,
+    color: 0x3b2a1b,
+    roughness: 0.82,
     metalness: 0.02,
     transparent: true,
-    opacity: 0.44,
+    opacity: 0.38,
   });
   const hairCount = 780;
   const hairs = new THREE.InstancedMesh(hairGeo, hairMat, hairCount);
   for (let i = 0; i < hairCount; i++) {
-    const ang = (rand() - 0.5) * Math.PI * 1.25;
-    const z = 0.128 + rand() * 0.168;
-    const rad = 0.0385 + (z - 0.128) * 0.042;
+    const ang = (rand() - 0.5) * Math.PI * 1.45;
+    const lz = 0.015 + rand() * 0.255;
+    const rad = forearmRadiusAt(lz) + 0.0005;
     const x = Math.sin(ang) * rad;
-    const y = Math.cos(ang) * rad - 0.003;
-    dummy.position.set(x, y, z);
-    dummy.rotation.set(0.26 + (rand() - 0.5) * 0.15, (rand() - 0.5) * 0.42, ang);
-    dummy.scale.setScalar(0.62 + rand() * 0.9);
+    const y = Math.cos(ang) * rad;
+    dummy.position.set(x, y, lz + zOffset);
+    dummy.rotation.set(0.24 + (rand() - 0.5) * 0.14, (rand() - 0.5) * 0.4, -ang);
+    dummy.scale.setScalar(0.62 + rand() * 0.92);
     dummy.updateMatrix();
     hairs.setMatrixAt(i, dummy.matrix);
   }
   hairs.instanceMatrix.needsUpdate = true;
-  arm.add(hairs);
+  skinTarget.add(hairs);
 
-  // 3. 260 Heavy nylon cross-stitching dashes around cuff hems, knuckle arch & backhand armor seams (1 draw call!)
+  // 3a. 128 Cuff hem heavy nylon cross-stitches attached to ARM so they never separate during wrist flexion!
   const stitchGeo = new THREE.BoxGeometry(0.00135, 0.0011, 0.0044);
   const stitchMat = new THREE.MeshStandardMaterial({ color: 0xd6cdc0, roughness: 0.88, metalness: 0.05 });
-  const stitchCount = 260;
-  const stitches = new THREE.InstancedMesh(stitchGeo, stitchMat, stitchCount);
-  let si = 0;
-  // Cuff front hem (64 stitches)
-  for (let i = 0; i < 64 && si < stitchCount; i++) {
+  const cuffStitchCount = 128;
+  const cuffStitches = new THREE.InstancedMesh(stitchGeo, stitchMat, cuffStitchCount);
+  let csi = 0;
+  for (let i = 0; i < 64 && csi < cuffStitchCount; i++) {
     const a = (i / 64) * Math.PI * 2;
     dummy.position.set(Math.sin(a) * 0.0446, Math.cos(a) * 0.0446 - 0.004, 0.061);
     dummy.rotation.set(0, 0, -a);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
-    stitches.setMatrixAt(si++, dummy.matrix);
+    cuffStitches.setMatrixAt(csi++, dummy.matrix);
   }
-  // Cuff rear hem (64 stitches)
-  for (let i = 0; i < 64 && si < stitchCount; i++) {
+  for (let i = 0; i < 64 && csi < cuffStitchCount; i++) {
     const a = (i / 64) * Math.PI * 2;
     dummy.position.set(Math.sin(a) * 0.0459, Math.cos(a) * 0.0459 - 0.004, 0.123);
     dummy.rotation.set(0, 0, -a);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
-    stitches.setMatrixAt(si++, dummy.matrix);
+    cuffStitches.setMatrixAt(csi++, dummy.matrix);
   }
+  cuffStitches.instanceMatrix.needsUpdate = true;
+  arm.add(cuffStitches);
+
+  // 3b. 132 Backhand & double-row knuckle-border tactical stitches attached to WRIST
+  const stitchCount = 132;
+  const stitches = new THREE.InstancedMesh(stitchGeo, stitchMat, stitchCount);
+  let si = 0;
   // Dorsal backhand perimeter seam (68 stitches)
   for (let i = 0; i < 68 && si < stitchCount; i++) {
     const t = i / 68;

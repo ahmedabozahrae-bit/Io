@@ -250,8 +250,8 @@ export class GameEngine {
     this.camera = new THREE.PerspectiveCamera(
       this.settings.fov,
       (this.container.clientWidth || window.innerWidth) / Math.max(1, this.container.clientHeight || window.innerHeight),
-      0.08,
-      400
+      0.04,
+      260
     );
     this.scene.add(this.camera);
 

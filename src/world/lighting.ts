@@ -269,35 +269,30 @@ export class LightingRig {
 
         float fbm6(vec2 p) {
           float v = 0.0;
-          float amp = 0.52;
-          for (int i = 0; i < 6; i++) {
+          float amp = 0.55;
+          for (int i = 0; i < 3; i++) {
             v += amp * noise2(p);
-            p = ROT * p * 2.04 + vec2(13.7, 9.2);
-            amp *= 0.49;
+            p = ROT * p * 2.08 + vec2(13.7, 9.2);
+            amp *= 0.5;
           }
           return v;
         }
 
         float fbm4(vec2 p) {
           float v = 0.0;
-          float amp = 0.52;
-          for (int i = 0; i < 4; i++) {
+          float amp = 0.58;
+          for (int i = 0; i < 2; i++) {
             v += amp * noise2(p);
-            p = ROT * p * 2.08 + vec2(7.1, 19.3);
-            amp *= 0.5;
+            p = ROT * p * 2.12 + vec2(7.1, 19.3);
+            amp *= 0.48;
           }
           return v;
         }
 
         float sampleCumulus(vec2 uv, float cover) {
-          // Domain warp for organic billowing silhouettes
-          vec2 warp = vec2(
-            fbm4(uv * 0.65 + uTime * 0.008),
-            fbm4(uv * 0.65 - uTime * 0.006 + vec2(4.2, 8.7))
-          );
-          float base = fbm6(uv + (warp - 0.5) * 0.88);
-          float detail = fbm4(uv * 3.1 - uCloudOffset * 0.35 + vec2(1.7, 6.4));
-          float combined = base * 0.82 + detail * 0.24;
+          float base = fbm6(uv + vec2(uTime * 0.008, -uTime * 0.005));
+          float detail = fbm4(uv * 2.4 - uCloudOffset * 0.35 + vec2(1.7, 6.4));
+          float combined = base * 0.78 + detail * 0.28;
           float thresh = mix(0.68, 0.22, clamp(cover, 0.0, 1.0));
           float softness = mix(0.18, 0.28, uStormDark);
           return smoothstep(thresh, thresh + softness, combined);
@@ -311,7 +306,6 @@ export class LightingRig {
           // Rayleigh sky gradient + warm horizon scattering band
           float skyGrad = pow(elev, 0.46);
           vec3 sky = mix(uHorizon, uTop, skyGrad);
-          // Subtle sunlit dusty sky gradient matching golden-hour desert photography
           float azureBand = smoothstep(0.12, 0.42, elev) * (1.0 - smoothstep(0.62, 0.96, elev));
           sky = mix(sky, mix(uTop, vec3(0.56, 0.70, 0.82), 0.3), azureBand * 0.14 * (1.0 - uStormDark) * (1.0 - uNightFactor));
           float sunDot = max(dot(dir, sunDir), 0.0);
@@ -336,56 +330,29 @@ export class LightingRig {
             }
           }
 
-          // Project view ray onto atmospheric cloud domes (smooth horizon fade prevents stretching seams)
-          if (dir.y > 0.008) {
+          // Simplified atmospheric cloud layer (smooth horizon fade prevents seams)
+          if (dir.y > 0.015) {
             float invY = 1.0 / (dir.y + 0.15);
-            float horizonFade = smoothstep(0.012, 0.18, dir.y);
+            float horizonFade = smoothstep(0.015, 0.18, dir.y);
 
-            // Distant towering desert horizon cumulus banks
-            if (uStormDark < 0.7 && dir.y < 0.36) {
-              float az = atan(dir.z, dir.x);
-              float towerNoise = fbm4(vec2(az * 3.8 + uCloudOffset.x * 0.12, dir.y * 5.2));
-              float towerBase = smoothstep(0.015, 0.06, dir.y);
-              float towerHeight = 0.12 + 0.17 * smoothstep(0.36, 0.72, towerNoise);
-              float towerMask = towerBase * (1.0 - smoothstep(towerHeight - 0.06, towerHeight, dir.y));
-              float towerLight = smoothstep(0.03, towerHeight, dir.y) * 0.65 + 0.35 * pow(sunDot, 2.0);
-              vec3 towerCol = mix(uCloudShadow, uCloudLight, clamp(towerLight, 0.2, 1.0));
-              sky = mix(sky, towerCol, towerMask * 0.72 * (1.0 - uStormDark * 0.75) * (1.0 - uNightFactor * 0.7));
-            }
-
-            // LAYER 1: High-altitude wispy cirrus streaks
-            vec2 cirrusUv = dir.xz * (invY * 0.72) + uCloudOffset * 0.48;
-            cirrusUv.x *= 0.58;
-            float cirrusWarp = fbm4(cirrusUv * 0.8 + vec2(3.1, 7.2));
-            float cirrus = fbm4(cirrusUv * 2.1 + cirrusWarp * 0.9);
-            float cirrusAlpha = smoothstep(0.54, 0.84, cirrus) * 0.36 * horizonFade * (1.0 - uStormDark * 0.65);
-            vec3 cirrusCol = mix(uCloudLight, uSunColor, pow(sunDot, 5.0) * 0.55);
-            sky = mix(sky, cirrusCol, cirrusAlpha);
-
-            // LAYER 2: Multi-octave self-shadowed volumetric cumulus & stratocumulus
             vec2 cloudUv = dir.xz * (invY * 1.18) + uCloudOffset;
             float density = sampleCumulus(cloudUv, uCloudCover);
-
-            // Directional shadow sample toward the sun for billowing 3D tops & dark undersides
-            vec2 sunStep = sunDir.xz * 0.12;
-            float sunDensity = sampleCumulus(cloudUv + sunStep, uCloudCover);
-            float lightEnergy = clamp(1.0 - (sunDensity - density * 0.32) * 1.35, 0.0, 1.0);
+            float sunDensity = fbm4(cloudUv + sunDir.xz * 0.12);
+            float lightEnergy = clamp(1.0 - (sunDensity - density * 0.35) * 1.15, 0.0, 1.0);
             float thickness = smoothstep(0.16, 0.94, density);
 
-            // Forward scattering silver lining around sun edge
             float silverLining = pow(sunDot, 8.0) * (1.0 - thickness * 0.6) * (1.0 - uStormDark * 0.55) * 0.9;
             vec3 litCol = mix(uCloudShadow, uCloudLight, lightEnergy * (1.0 - thickness * 0.24));
             litCol += uSunColor * silverLining;
 
-            // Internal sheet lightning illumination deep inside storm cloud banks
-            float sheetPatch = fbm4(cloudUv * 0.9 + vec2(uTime * 0.2, 0.0));
-            litCol += vec3(0.76, 0.89, 1.0) * uLightning * (0.35 + sheetPatch * 0.95) * (0.45 + density * 0.55);
+            if (uLightning > 0.01) {
+              float sheetPatch = fbm4(cloudUv * 0.9 + vec2(uTime * 0.2, 0.0));
+              litCol += vec3(0.76, 0.89, 1.0) * uLightning * (0.35 + sheetPatch * 0.95) * (0.45 + density * 0.55);
+            }
 
-            // Layer blend with crisp wispy fringes
-            float cumulusAlpha = clamp(density * mix(0.94, 0.99, uStormDark) * horizonFade, 0.0, 0.98);
+            float cumulusAlpha = clamp(density * mix(0.92, 0.99, uStormDark) * horizonFade, 0.0, 0.96);
             sky = mix(sky, litCol, cumulusAlpha);
 
-            // LAYER 3: Fast low-altitude dark rain-bearing storm shelf clouds
             if (uStormDark > 0.12 || uRainHaze > 0.05) {
               vec2 lowUv = dir.xz * (invY * 1.65) + uCloudOffset * 1.68 + vec2(11.3, 4.7);
               float lowBase = fbm4(lowUv + vec2(uTime * 0.02, 0.0));
@@ -405,7 +372,7 @@ export class LightingRig {
         }
       `,
     });
-    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(290, 32, 20), this.skyMat);
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(220, 20, 12), this.skyMat);
     this.skyMesh.frustumCulled = false;
     scene.add(this.skyMesh);
 
