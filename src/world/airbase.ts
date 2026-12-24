@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ensureSecondaryUv, EnvAssetPack } from '../core/assetLoader';
 import { AabbCollider, PhysicsWorld } from '../core/physics';
 import { ProceduralTextureSet } from '../core/textures';
 import { createSandstoneTextures } from './sandstoneTextures';
@@ -43,31 +44,28 @@ export interface AirbaseData {
 }
 
 /**
- * Replaces the legacy airbase with the sunlit Sandstone Desert Medina City
- * inspired faithfully by the 5 reference images: ashlar limestone masonry,
- * ornate carved Moroccan arch portals, timber scaffolding with twin ladders,
- * shuttered windows with purple/terracotta awnings, crenelated merlon towers,
- * strapped raw pine military crates with hazard trims & steel D-rings,
- * 5-tier beige artillery tube racks, olive ammo crates on Site B platform,
- * cobblestone arched underpass, crimson spray "A"/"B" decals, swaying date palms,
- * and sagging overhead power cables across a bright cyan desert sky.
+ * Sunlit Sandstone Desert Medina City built with real 1K PBR materials (albedo, normal, ARM AO/roughness)
+ * and detailed 3D GLTF props (pine crates, military crates, barrels, concrete barriers, ammo tins,
+ * jerrycans, clay planters) plus ground wear decals, arches, scaffolding, and swaying date palms.
  */
 export function buildAirbaseKestrel(
   scene: THREE.Scene,
   physics: PhysicsWorld,
-  tex: ProceduralTextureSet
+  tex: ProceduralTextureSet,
+  envAssets?: EnvAssetPack
 ): AirbaseData {
   const group = new THREE.Group();
   scene.add(group);
 
   const maxAniso = tex.sandMap.anisotropy || 4;
   const stex = createSandstoneTextures(maxAniso);
-  const mats = createSandstoneMaterials(stex);
-  const props = new SandstonePropBuilder(group, physics, mats);
+  const mats = createSandstoneMaterials(stex, envAssets);
+  const props = new SandstonePropBuilder(group, physics, mats, envAssets);
 
   const geos: THREE.BufferGeometry[] = [];
   const extraMats: THREE.Material[] = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    ensureSecondaryUv(g);
     geos.push(g);
     return g;
   };
@@ -106,6 +104,9 @@ export function buildAirbaseKestrel(
         uv.setXY(idx, uv.getX(idx) * uTile, uv.getY(idx) * vTile);
       }
     }
+    if (g.attributes.uv1) {
+      g.setAttribute('uv1', uv);
+    }
     const m = new THREE.Mesh(g, mat);
     m.position.set(x, yBase + sy * 0.5, z);
     m.castShadow = castShadow;
@@ -114,13 +115,21 @@ export function buildAirbaseKestrel(
 
     if (withCap && sy >= 2.2) {
       const cap = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(sx + 0.16, 0.22, sz + 0.16)),
+        trackGeo(new THREE.BoxGeometry(sx + 0.18, 0.2, sz + 0.18)),
         mats.ashlarTrim
       );
       cap.position.set(x, yBase + sy + 0.08, z);
       cap.castShadow = castShadow;
       cap.receiveShadow = true;
       group.add(cap);
+
+      const plinth = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(sx + 0.14, 0.24, sz + 0.14)),
+        mats.ashlarTrim
+      );
+      plinth.position.set(x, yBase + 0.12, z);
+      plinth.receiveShadow = true;
+      group.add(plinth);
     }
 
     if (collide) {
@@ -144,6 +153,9 @@ export function buildAirbaseKestrel(
     for (let i = 0; i < uv.count; i++) {
       uv.setXY(i, uv.getX(i) * (sx / tileMeters), uv.getY(i) * (sz / tileMeters));
     }
+    if (g.attributes.uv1) {
+      g.setAttribute('uv1', uv);
+    }
     const m = new THREE.Mesh(g, mat);
     m.rotation.x = -Math.PI / 2;
     m.position.set(x, yTop, z);
@@ -157,7 +169,13 @@ export function buildAirbaseKestrel(
   // ---------------------------------------------------------------------------
   // 1. CONTINUOUS GROUND: Warm outer sand + crisp sunlit flagstone city floor
   // ---------------------------------------------------------------------------
-  const outerGround = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(240, 240)), mats.sandFloor);
+  const outerGroundGeo = trackGeo(new THREE.PlaneGeometry(240, 240));
+  const ogUv = outerGroundGeo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < ogUv.count; i++) {
+    ogUv.setXY(i, ogUv.getX(i) * 28, ogUv.getY(i) * 28);
+  }
+  if (outerGroundGeo.attributes.uv1) outerGroundGeo.setAttribute('uv1', ogUv);
+  const outerGround = new THREE.Mesh(outerGroundGeo, mats.sandFloor);
   outerGround.rotation.x = -Math.PI / 2;
   outerGround.position.y = -0.02;
   outerGround.receiveShadow = true;
@@ -171,6 +189,23 @@ export function buildAirbaseKestrel(
   floorPad(-30, 0.025, -4, 30, 10, mats.cobble, 2.8);
   // Subtle sandy border drift along mid-corridor edges
   floorPad(0, 0.022, -29, 36, 12, mats.cobble, 3.0);
+
+  // Ground wear, dust & soot decals along traffic choke points so courtyards look lived-in
+  const wearSpots: [number, number, number, number, number, number][] = [
+    [0, 0.03, -12, 6.2, 5.2, 0.3],
+    [0, 0.03, 0, 7.5, 5.5, -0.4],
+    [22.8, 0.03, -10.5, 4.2, 4.2, 0.2],
+    [-16.2, 0.03, 3.0, 4.0, 4.0, 0.8],
+    [-30.5, 0.03, 9.5, 4.2, 4.2, -0.5],
+    [32.5, 0.035, -14.5, 6.0, 5.5, 0.1],
+    [-28.0, 1.63, 19.0, 5.2, 4.8, 0.6],
+    [0, 0.03, -29.0, 7.8, 5.2, 0.15],
+    [-39.5, 0.035, 19.0, 5.4, 5.4, 0.0],
+    [16.5, 0.03, -24.0, 4.4, 4.4, 1.1],
+  ];
+  for (const [wx, wy, wz, ww, wd, wr] of wearSpots) {
+    props.addGroundWearDecal(wx, wy, wz, ww, wd, wr);
+  }
 
   // ---------------------------------------------------------------------------
   // 2. OUTER CITY PERIMETER WALLS (high sandstone compounds + zero void edge!)
@@ -234,10 +269,17 @@ export function buildAirbaseKestrel(
   props.addStrappedPineCrate(-8.4, 0, -4.6, 2.2, 1.45, 1.6, 0.04, true, true);
   coverPoints.push({ x: -8.4, z: -2.8, nx: 0, nz: 1 });
 
-  // Mid courtyard staggered pine cover crates (sniper peek angles)
+  // Mid courtyard staggered pine cover crates & concrete barriers (sniper peek angles)
   props.addStrappedPineCrate(3.8, 0, -3.5, 2.0, 1.32, 1.45, 0.12, true, true);
   props.addTubeRackPallet(12.2, 0, -5.8, 0, 2.1, 4, true);
+  props.addConcreteBarrier(-5.2, 0, 2.4, 0.18, 2.25, true);
+  props.addConcreteBarrier(11.6, 0, 0.4, -0.35, 2.15, true);
+  props.addAmmoBoxCluster(7.9, 0, 4.9, 0.3, 1.65);
+  props.addJerrycan(-9.2, 0, -3.8, 0.8, 1.3);
+  props.addClayPlanter(-5.2, 0, -10.8, 2.5, false);
+  props.addClayPlanter(5.2, 0, -10.8, 2.5, false);
   coverPoints.push({ x: 3.8, z: -1.6, nx: 0, nz: 1 });
+  coverPoints.push({ x: -5.2, z: 3.8, nx: 0, nz: 1 });
 
   // ---------------------------------------------------------------------------
   // 4. SITE A — EAST SANDSTONE PLAZA & MINARETS (Reference Image 5!)
@@ -274,6 +316,10 @@ export function buildAirbaseKestrel(
   props.addTubeRackPallet(35.5, 0, -19.2, 0, 2.2, 5, true);
   props.addTubeRackPallet(38.2, 0, -12.5, Math.PI / 2, 2.0, 4, true);
   props.addStrappedPineCrate(31.2, 0, -21.8, 2.1, 1.45, 1.6, -0.06, true, true);
+  props.addConcreteBarrier(25.2, 0, -10.8, 0.25, 2.2, true);
+  props.addMilitaryPairDiorama(33.4, 0, -24.2, -0.22, 1.25, true);
+  props.addAmmoBoxCluster(27.8, 0, -13.6, -0.4, 1.7);
+  props.addJerrycan(34.2, 0, -18.8, 0.6, 1.35);
   coverPoints.push({ x: 29.0, z: -14.0, nx: 1, nz: 0 });
   coverPoints.push({ x: 35.5, z: -17.2, nx: 0, nz: 1 });
 
@@ -368,11 +414,15 @@ export function buildAirbaseKestrel(
   // ---------------------------------------------------------------------------
   wallBox(-22.0, 0, -34.0, 18.0, 6.8, 2.4, mats.ashlar, true, true);
   wallBox(20.0, 0, -34.0, 16.0, 6.8, 2.4, mats.ashlar, true, true);
+  // Mid Tactical Corridor cover
   props.addStrappedPineCrate(-7.8, 0, -28.0, 2.15, 1.45, 1.55, 0.04, true, true);
   props.addStrappedPineCrate(9.5, 0, -29.2, 2.15, 1.45, 1.55, -0.08, true, true);
   props.addTubeRackPallet(1.8, 0, -30.5, 0, 2.0, 4, true);
+  props.addConcreteBarrier(-1.5, 0, -24.6, 0.05, 2.35, true);
+  props.addAmmoBoxCluster(-6.4, 0, -27.4, 0.5, 1.65);
   coverPoints.push({ x: -7.8, z: -26.2, nx: 0, nz: 1 });
   coverPoints.push({ x: 9.5, z: -27.2, nx: 0, nz: 1 });
+  coverPoints.push({ x: -1.5, z: -23.1, nx: 0, nz: 1 });
 
   // ---------------------------------------------------------------------------
   // 7. SOUTH RESIDENTIAL COURTYARD, BARRELS & PALM OASIS (Image 1!)
@@ -384,15 +434,21 @@ export function buildAirbaseKestrel(
   props.addShutteredWindow(10.5, 5.2, 36.65, Math.PI, 1.25, 1.75, 'purple');
   props.addShutteredWindow(16.8, 5.2, 36.65, Math.PI, 1.25, 1.75, 'purple');
 
-  // Wooden merchant barrels along courtyard walls (Image 1!)
-  props.addWoodBarrel(-8.2, 0, 34.8, true);
-  props.addWoodBarrel(-7.2, 0, 35.4, true);
-  props.addWoodBarrel(11.4, 0, 34.6, true);
-  props.addWoodBarrel(12.5, 0, 35.2, true);
-  props.addWoodBarrel(-18.2, 0, 6.2, true);
-  props.addWoodBarrel(-18.0, 0, 7.3, true);
-  props.addWoodBarrel(18.2, 0, 12.2, true);
-  props.addWoodBarrel(24.0, 0, -24.0, true);
+  // Realistic 3D barrels, clay planters, jerrycans & concrete cover along courtyard walls
+  props.addWoodBarrel(-8.2, 0, 34.8, true, 0.2);
+  props.addWoodBarrel(-7.2, 0, 35.4, true, 1.5);
+  props.addJerrycan(-8.8, 0, 35.6, 0.4, 1.3);
+  props.addWoodBarrel(11.4, 0, 34.6, true, 0.8);
+  props.addWoodBarrel(12.5, 0, 35.2, true, 2.2);
+  props.addClayPlanter(-5.8, 0, 36.2, 2.6, false);
+  props.addClayPlanter(8.2, 0, 36.2, 2.6, false);
+  props.addWoodBarrel(-18.2, 0, 6.2, true, 0.4);
+  props.addWoodBarrel(-18.0, 0, 7.3, true, 1.8);
+  props.addWoodBarrel(18.2, 0, 12.2, true, 0.9);
+  props.addWoodBarrel(24.0, 0, -24.0, true, 1.2);
+  props.addConcreteBarrier(platX + 5.8, platH, platZ + 3.6, 0.42, 1.95, true);
+  props.addAmmoBoxCluster(platX + 2.4, platH, platZ - 1.2, 0.2, 1.5);
+  props.addJerrycan(platX - 4.4, platH, platZ - 1.4, -0.5, 1.25);
 
   // ---------------------------------------------------------------------------
   // 8. SWAYING DESERT DATE PALMS (casting crisp feathery frond shadows!)
@@ -408,37 +464,12 @@ export function buildAirbaseKestrel(
   props.addDatePalm(47.0, 0, 14.0, 10.6, -0.8, -0.35, 1.9, false);
 
   // ---------------------------------------------------------------------------
-  // 9. EXPLOSIVE RED-BANDED POWDER/FUEL DRUMS (explosives gameplay contract)
+  // 9. EXPLOSIVE RED-BANDED POWDER/FUEL DRUMS (3D GLTF barrel_03 clusters!)
   // ---------------------------------------------------------------------------
   const explosives: ExplosiveProp[] = [];
-  const drumGeo = trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 1.05, 12));
-  const rimGeo = trackGeo(new THREE.TorusGeometry(0.36, 0.032, 5, 12));
-  rimGeo.rotateX(Math.PI / 2);
   const beaconMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xe52d3c }));
   const addDrumCluster = (id: number, x: number, z: number) => {
-    const g = new THREE.Group();
-    g.position.set(x, 0, z);
-    const offsets: [number, number][] = [
-      [0, 0],
-      [0.78, 0.14],
-      [0.34, -0.72],
-    ];
-    for (const [ox, oz] of offsets) {
-      const b = new THREE.Mesh(drumGeo, mats.redDrum);
-      b.position.set(ox, 0.525, oz);
-      b.castShadow = true;
-      b.receiveShadow = true;
-      g.add(b);
-      for (const ry of [0.24, 0.78, 1.02]) {
-        const r = new THREE.Mesh(rimGeo, mats.iron);
-        r.position.set(ox, ry, oz);
-        g.add(r);
-      }
-    }
-    const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.14, 0.22)), beaconMat);
-    cap.position.set(0.36, 1.1, -0.18);
-    g.add(cap);
-    group.add(g);
+    const g = props.addExplosiveBarrelCluster(x, z, beaconMat);
     const col = physics.addBox(x + 0.36, 0.56, z - 0.18, 1.55, 1.12, 1.55, 'metal', true);
     explosives.push({
       id,

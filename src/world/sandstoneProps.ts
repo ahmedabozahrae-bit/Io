@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  cloneNormalizedModel,
+  ensureSecondaryUv,
+  EnvAssetPack,
+  NormalizedModelAsset,
+} from '../core/assetLoader';
 import { PhysicsWorld } from '../core/physics';
 import { SandstoneTextureSet } from './sandstoneTextures';
 
@@ -27,57 +33,85 @@ export interface SandstoneMaterialLib {
   darkVoid: THREE.MeshBasicMaterial;
   palmBark: THREE.MeshStandardMaterial;
   palmFrond: THREE.MeshStandardMaterial;
+  shrubLeaf: THREE.MeshStandardMaterial;
   dateCluster: THREE.MeshStandardMaterial;
   barrelWood: THREE.MeshStandardMaterial;
   redDrum: THREE.MeshStandardMaterial;
   brass: THREE.MeshStandardMaterial;
-  cable: THREE.MeshBasicMaterial;
+  cable: THREE.MeshStandardMaterial;
+  wearDecal: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
-export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMaterialLib {
+export function createSandstoneMaterials(
+  tex: SandstoneTextureSet,
+  envAssets?: EnvAssetPack
+): SandstoneMaterialLib {
   const mats: THREE.Material[] = [];
   const reg = <T extends THREE.Material>(m: T): T => {
     mats.push(m);
     return m;
   };
 
+  const pbr = envAssets?.textures || {};
+  const sandstone = pbr.sandstone_blocks_04;
+  const brick = pbr.seaworn_sandstone_brick;
+  const plasterPbr = pbr.rough_plaster_03;
+  const stoneFloor = pbr.stone_floor;
+  const cobblePbr = pbr.square_cobblestone;
+  const sandPbr = pbr.sand_01;
+  const woodPbr = pbr.wood_planks;
+
   return {
     ashlar: reg(
       new THREE.MeshStandardMaterial({
-        map: tex.ashlarMap,
-        normalMap: tex.ashlarNormal,
+        color: sandstone ? 0xf5ead5 : 0xffffff,
+        map: sandstone ? sandstone.map : tex.ashlarMap,
+        normalMap: sandstone ? sandstone.normalMap : tex.ashlarNormal,
         normalScale: new THREE.Vector2(1.15, 1.15),
-        roughnessMap: tex.ashlarRough,
-        roughness: 0.92,
+        roughnessMap: sandstone ? sandstone.armMap : tex.ashlarRough,
+        aoMap: sandstone ? sandstone.armMap : undefined,
+        aoMapIntensity: 0.85,
+        roughness: sandstone ? 1.0 : 0.92,
         metalness: 0.02,
       })
     ),
     ashlarTrim: reg(
       new THREE.MeshStandardMaterial({
-        color: 0xe3cfad,
-        normalMap: tex.plasterNormal,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        roughness: 0.88,
+        color: brick ? 0xefe2c9 : 0xe3cfad,
+        map: brick ? brick.map : tex.plasterMap,
+        normalMap: brick ? brick.normalMap : tex.plasterNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: brick ? brick.armMap : tex.plasterRough,
+        aoMap: brick ? brick.armMap : undefined,
+        aoMapIntensity: 0.8,
+        roughness: brick ? 1.0 : 0.88,
         metalness: 0.02,
       })
     ),
     plaster: reg(
       new THREE.MeshStandardMaterial({
-        map: tex.plasterMap,
-        normalMap: tex.plasterNormal,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        roughnessMap: tex.plasterRough,
-        roughness: 0.9,
+        color: plasterPbr ? 0xead8be : 0xffffff,
+        map: plasterPbr ? plasterPbr.map : tex.plasterMap,
+        normalMap: plasterPbr ? plasterPbr.normalMap : tex.plasterNormal,
+        normalScale: new THREE.Vector2(0.95, 0.95),
+        roughnessMap: plasterPbr ? plasterPbr.armMap : tex.plasterRough,
+        aoMap: plasterPbr ? plasterPbr.armMap : undefined,
+        aoMapIntensity: 0.85,
+        roughness: plasterPbr ? 1.0 : 0.9,
         metalness: 0.02,
       })
     ),
     terracotta: reg(
       new THREE.MeshStandardMaterial({
-        map: tex.terracottaMap,
-        normalMap: tex.terracottaNormal,
-        normalScale: new THREE.Vector2(0.9, 0.9),
-        roughness: 0.9,
+        color: brick ? 0xc26e5c : 0xffffff,
+        map: brick ? brick.map : tex.terracottaMap,
+        normalMap: brick ? brick.normalMap : tex.terracottaNormal,
+        normalScale: new THREE.Vector2(1.0, 1.0),
+        roughnessMap: brick ? brick.armMap : tex.plasterRough,
+        aoMap: brick ? brick.armMap : undefined,
+        aoMapIntensity: 0.85,
+        roughness: brick ? 1.0 : 0.9,
         metalness: 0.02,
       })
     ),
@@ -86,7 +120,8 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
         map: tex.arabesqueMap,
         normalMap: tex.arabesqueNormal,
         normalScale: new THREE.Vector2(1.5, 1.5),
-        roughness: 0.86,
+        roughnessMap: tex.ashlarRough,
+        roughness: 0.88,
         metalness: 0.02,
       })
     ),
@@ -95,35 +130,46 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
         map: tex.friezeMap,
         normalMap: tex.friezeNormal,
         normalScale: new THREE.Vector2(1.25, 1.25),
-        roughness: 0.86,
+        roughnessMap: tex.ashlarRough,
+        roughness: 0.88,
         metalness: 0.02,
       })
     ),
     flagstone: reg(
       new THREE.MeshStandardMaterial({
-        map: tex.flagstoneMap,
-        normalMap: tex.flagstoneNormal,
-        normalScale: new THREE.Vector2(0.9, 0.9),
-        roughnessMap: tex.flagstoneRough,
-        roughness: 0.9,
+        color: stoneFloor ? 0xe8d5b6 : 0xffffff,
+        map: stoneFloor ? stoneFloor.map : tex.flagstoneMap,
+        normalMap: stoneFloor ? stoneFloor.normalMap : tex.flagstoneNormal,
+        normalScale: new THREE.Vector2(0.95, 0.95),
+        roughnessMap: stoneFloor ? stoneFloor.armMap : tex.flagstoneRough,
+        aoMap: stoneFloor ? stoneFloor.armMap : undefined,
+        aoMapIntensity: 0.85,
+        roughness: stoneFloor ? 1.0 : 0.9,
         metalness: 0.02,
       })
     ),
     cobble: reg(
       new THREE.MeshStandardMaterial({
-        map: tex.cobbleMap,
-        normalMap: tex.cobbleNormal,
+        color: cobblePbr ? 0xe3d1b4 : 0xffffff,
+        map: cobblePbr ? cobblePbr.map : tex.cobbleMap,
+        normalMap: cobblePbr ? cobblePbr.normalMap : tex.cobbleNormal,
         normalScale: new THREE.Vector2(1.25, 1.25),
-        roughnessMap: tex.cobbleRough,
-        roughness: 0.88,
+        roughnessMap: cobblePbr ? cobblePbr.armMap : tex.cobbleRough,
+        aoMap: cobblePbr ? cobblePbr.armMap : undefined,
+        aoMapIntensity: 0.9,
+        roughness: cobblePbr ? 1.0 : 0.88,
         metalness: 0.03,
       })
     ),
     sandFloor: reg(
       new THREE.MeshStandardMaterial({
-        map: tex.sandFloorMap,
-        normalMap: tex.sandFloorNormal,
-        normalScale: new THREE.Vector2(0.85, 0.85),
+        color: sandPbr ? 0xf0dbb4 : 0xffffff,
+        map: sandPbr ? sandPbr.map : tex.sandFloorMap,
+        normalMap: sandPbr ? sandPbr.normalMap : tex.sandFloorNormal,
+        normalScale: new THREE.Vector2(0.9, 0.9),
+        roughnessMap: sandPbr ? sandPbr.armMap : tex.plasterRough,
+        aoMap: sandPbr ? sandPbr.armMap : undefined,
+        aoMapIntensity: 0.75,
         roughness: 0.96,
         metalness: 0.0,
       })
@@ -143,6 +189,7 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
         map: tex.oliveCrateMap,
         normalMap: tex.oliveCrateNormal,
         normalScale: new THREE.Vector2(1.05, 1.05),
+        roughnessMap: tex.metalRough,
         roughness: 0.78,
         metalness: 0.14,
       })
@@ -150,8 +197,11 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
     hazardOrange: reg(
       new THREE.MeshStandardMaterial({
         map: tex.hazardOrangeMap,
+        normalMap: tex.metalNormal,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughnessMap: tex.metalRough,
         roughness: 0.65,
-        metalness: 0.08,
+        metalness: 0.1,
       })
     ),
     tubeWrap: reg(
@@ -159,6 +209,7 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
         map: tex.tubeWrapMap,
         normalMap: tex.tubeWrapNormal,
         normalScale: new THREE.Vector2(0.95, 0.95),
+        roughnessMap: tex.plasterRough,
         roughness: 0.84,
         metalness: 0.05,
       })
@@ -166,31 +217,50 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
     strap: reg(
       new THREE.MeshStandardMaterial({
         map: tex.strapMap,
+        normalMap: tex.plasterNormal,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughnessMap: tex.plasterRough,
         roughness: 0.9,
         metalness: 0.08,
       })
     ),
     woodDark: reg(
       new THREE.MeshStandardMaterial({
-        color: 0x523926,
-        roughness: 0.88,
-        metalness: 0.04,
+        color: woodPbr ? 0x6f5138 : 0x523926,
+        map: woodPbr ? woodPbr.map : tex.barrelWoodMap,
+        normalMap: woodPbr ? woodPbr.normalMap : tex.barrelWoodNormal,
+        normalScale: new THREE.Vector2(0.9, 0.9),
+        roughnessMap: woodPbr ? woodPbr.armMap : tex.pineCrateRough,
+        aoMap: woodPbr ? woodPbr.armMap : undefined,
+        aoMapIntensity: 0.8,
+        roughness: woodPbr ? 1.0 : 0.88,
+        metalness: 0.03,
       })
     ),
     woodMid: reg(
       new THREE.MeshStandardMaterial({
-        color: 0x7b583a,
-        roughness: 0.86,
+        color: woodPbr ? 0xa37e57 : 0x7b583a,
+        map: woodPbr ? woodPbr.map : tex.pineCrateMap,
+        normalMap: woodPbr ? woodPbr.normalMap : tex.pineCrateNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: woodPbr ? woodPbr.armMap : tex.pineCrateRough,
+        aoMap: woodPbr ? woodPbr.armMap : undefined,
+        aoMapIntensity: 0.8,
+        roughness: woodPbr ? 1.0 : 0.86,
         metalness: 0.02,
       })
     ),
     woodDoor: reg(
       new THREE.MeshStandardMaterial({
-        map: tex.woodDoorMap,
-        normalMap: tex.woodDoorNormal,
+        color: woodPbr ? 0x8d6847 : 0xffffff,
+        map: woodPbr ? woodPbr.map : tex.woodDoorMap,
+        normalMap: woodPbr ? woodPbr.normalMap : tex.woodDoorNormal,
         normalScale: new THREE.Vector2(1.2, 1.2),
-        roughness: 0.84,
-        metalness: 0.08,
+        roughnessMap: woodPbr ? woodPbr.armMap : tex.pineCrateRough,
+        aoMap: woodPbr ? woodPbr.armMap : undefined,
+        aoMapIntensity: 0.85,
+        roughness: woodPbr ? 1.0 : 0.84,
+        metalness: 0.06,
       })
     ),
     shutter: reg(
@@ -198,21 +268,30 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
         map: tex.shutterMap,
         normalMap: tex.shutterNormal,
         normalScale: new THREE.Vector2(1.25, 1.25),
-        roughness: 0.76,
+        roughnessMap: tex.pineCrateRough,
+        roughness: 0.78,
         metalness: 0.12,
       })
     ),
     awningPurple: reg(
       new THREE.MeshStandardMaterial({
-        color: 0x5d435a,
-        roughness: 0.88,
+        color: 0x6c4c68,
+        map: tex.plasterMap,
+        normalMap: tex.plasterNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughnessMap: tex.plasterRough,
+        roughness: 0.9,
         metalness: 0.0,
         side: THREE.DoubleSide,
       })
     ),
     awningTerracotta: reg(
       new THREE.MeshStandardMaterial({
-        color: 0x8f4b39,
+        color: 0x9b523d,
+        map: tex.plasterMap,
+        normalMap: tex.plasterNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughnessMap: tex.plasterRough,
         roughness: 0.9,
         metalness: 0.0,
         side: THREE.DoubleSide,
@@ -220,8 +299,11 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
     ),
     iron: reg(
       new THREE.MeshStandardMaterial({
-        color: 0x3b3834,
-        roughness: 0.44,
+        color: 0x4b4844,
+        normalMap: tex.metalNormal,
+        normalScale: new THREE.Vector2(0.6, 0.6),
+        roughnessMap: tex.metalRough,
+        roughness: 0.56,
         metalness: 0.78,
       })
     ),
@@ -231,6 +313,7 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
         map: tex.palmBarkMap,
         normalMap: tex.palmBarkNormal,
         normalScale: new THREE.Vector2(1.4, 1.4),
+        roughnessMap: tex.plasterRough,
         roughness: 0.95,
         metalness: 0.0,
       })
@@ -244,37 +327,80 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
         side: THREE.DoubleSide,
       })
     ),
+    shrubLeaf: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x627c44,
+        map: tex.plasterMap,
+        normalMap: tex.palmBarkNormal,
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        roughnessMap: tex.plasterRough,
+        roughness: 0.85,
+        metalness: 0.0,
+      })
+    ),
     dateCluster: reg(
       new THREE.MeshStandardMaterial({
         color: 0x9c6221,
-        roughness: 0.72,
+        map: tex.plasterMap,
+        normalMap: tex.palmBarkNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: tex.plasterRough,
+        roughness: 0.74,
         metalness: 0.02,
       })
     ),
     barrelWood: reg(
       new THREE.MeshStandardMaterial({
-        map: tex.barrelWoodMap,
-        normalMap: tex.barrelWoodNormal,
+        color: woodPbr ? 0x8f6b47 : 0xffffff,
+        map: woodPbr ? woodPbr.map : tex.barrelWoodMap,
+        normalMap: woodPbr ? woodPbr.normalMap : tex.barrelWoodNormal,
         normalScale: new THREE.Vector2(1.1, 1.1),
-        roughness: 0.88,
+        roughnessMap: woodPbr ? woodPbr.armMap : tex.pineCrateRough,
+        aoMap: woodPbr ? woodPbr.armMap : undefined,
+        aoMapIntensity: 0.85,
+        roughness: woodPbr ? 1.0 : 0.88,
         metalness: 0.04,
       })
     ),
     redDrum: reg(
       new THREE.MeshStandardMaterial({
-        color: 0x9b2c22,
-        roughness: 0.56,
-        metalness: 0.36,
+        color: 0xb03228,
+        normalMap: tex.metalNormal,
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        roughnessMap: tex.metalRough,
+        roughness: 0.55,
+        metalness: 0.42,
       })
     ),
     brass: reg(
       new THREE.MeshStandardMaterial({
         color: 0xc29e58,
+        normalMap: tex.metalNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughnessMap: tex.metalRough,
         roughness: 0.38,
         metalness: 0.82,
       })
     ),
-    cable: reg(new THREE.MeshBasicMaterial({ color: 0x14171a })),
+    cable: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x1a1e22,
+        roughness: 0.82,
+        metalness: 0.15,
+      })
+    ),
+    wearDecal: reg(
+      new THREE.MeshStandardMaterial({
+        map: tex.wearDecalMap,
+        transparent: true,
+        depthWrite: false,
+        roughness: 0.96,
+        metalness: 0.0,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    ),
     dispose: () => {
       for (const m of mats) m.dispose();
     },
@@ -283,17 +409,35 @@ export function createSandstoneMaterials(tex: SandstoneTextureSet): SandstoneMat
 
 export class SandstonePropBuilder {
   private geos: THREE.BufferGeometry[] = [];
+  private extraMats: THREE.Material[] = [];
   public palmCrowns: { crown: THREE.Group; phase: number }[] = [];
 
   constructor(
     private root: THREE.Group,
     private physics: PhysicsWorld,
-    private mats: SandstoneMaterialLib
+    private mats: SandstoneMaterialLib,
+    private envAssets?: EnvAssetPack
   ) {}
 
   private g<T extends THREE.BufferGeometry>(geo: T): T {
+    ensureSecondaryUv(geo);
     this.geos.push(geo);
     return geo;
+  }
+
+  private placeScaledModel(
+    asset: NormalizedModelAsset,
+    targetW: number,
+    targetH: number,
+    targetD: number
+  ): THREE.Group {
+    const inst = cloneNormalizedModel(asset);
+    inst.scale.set(
+      targetW / asset.size.x,
+      targetH / asset.size.y,
+      targetD / asset.size.z
+    );
+    return inst;
   }
 
   /**
@@ -326,44 +470,48 @@ export class SandstonePropBuilder {
       grp.add(sk);
     }
 
-    // Main raw pine plank crate body
-    const bodyH = h - skidH;
-    const body = new THREE.Mesh(this.g(new THREE.BoxGeometry(w, bodyH, d)), this.mats.pineCrate);
-    body.position.set(0, skidH + bodyH * 0.5, 0);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    grp.add(body);
+    const crateModel = this.envAssets?.models.wooden_crate_01;
+    const bodyH = Math.max(0.25, h - skidH);
+    if (crateModel) {
+      const gltfCrate = this.placeScaledModel(crateModel, w, bodyH, d);
+      gltfCrate.position.set(0, skidH, 0);
+      grp.add(gltfCrate);
+    } else {
+      const body = new THREE.Mesh(this.g(new THREE.BoxGeometry(w, bodyH, d)), this.mats.pineCrate);
+      body.position.set(0, skidH + bodyH * 0.5, 0);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      grp.add(body);
 
-    // Recessed wooden lid slats on top
-    const lid = new THREE.Mesh(this.g(new THREE.BoxGeometry(w + 0.06, 0.07, d + 0.06)), this.mats.pineCrate);
-    lid.position.set(0, h + 0.015, 0);
-    lid.castShadow = true;
-    lid.receiveShadow = true;
-    grp.add(lid);
+      const lid = new THREE.Mesh(this.g(new THREE.BoxGeometry(w + 0.06, 0.07, d + 0.06)), this.mats.pineCrate);
+      lid.position.set(0, h + 0.015, 0);
+      lid.castShadow = true;
+      lid.receiveShadow = true;
+      grp.add(lid);
+    }
 
     // Orange & charcoal hazard warning stripe rails along upper rim
     if (withHazardTop) {
-      const hazH = Math.min(0.14, bodyH * 0.14);
+      const hazH = Math.min(0.11, bodyH * 0.11);
       const hazFB = new THREE.Mesh(
         this.g(new THREE.BoxGeometry(w + 0.04, hazH, d + 0.04)),
         this.mats.hazardOrange
       );
-      hazFB.position.set(0, h - hazH * 0.5 - 0.04, 0);
+      hazFB.position.set(0, h - hazH * 0.5 - 0.05, 0);
       hazFB.castShadow = true;
       grp.add(hazFB);
     }
 
-    // Dark olive-charcoal canvas ratchet straps (vertical + diagonal!) & steel D-rings
+    // Dark olive-charcoal canvas ratchet straps & steel D-rings
     const strapW = 0.085;
     for (const sx of [-w * 0.3, w * 0.3]) {
       const vStrap = new THREE.Mesh(
-        this.g(new THREE.BoxGeometry(strapW, bodyH + 0.08, d + 0.07)),
+        this.g(new THREE.BoxGeometry(strapW, bodyH + 0.05, d + 0.05)),
         this.mats.strap
       );
-      vStrap.position.set(sx, skidH + bodyH * 0.5 + 0.02, 0);
+      vStrap.position.set(sx, skidH + bodyH * 0.5 + 0.01, 0);
       grp.add(vStrap);
 
-      // Steel D-ring tie-downs at front & back skid base
       for (const side of [-1, 1]) {
         const ring = new THREE.Mesh(
           this.g(new THREE.TorusGeometry(0.065, 0.016, 6, 12)),
@@ -372,23 +520,6 @@ export class SandstonePropBuilder {
         ring.position.set(sx, skidH + 0.04, side * (d * 0.5 + 0.04));
         grp.add(ring);
       }
-    }
-
-    // Diagonal cross-straps on front & back faces (signature silhouette in Image 2!)
-    const diagLen = Math.hypot(w * 0.58, bodyH * 0.92);
-    const diagAng = Math.atan2(w * 0.58, bodyH * 0.92);
-    for (const side of [-1, 1]) {
-      const sA = new THREE.Mesh(
-        this.g(new THREE.BoxGeometry(strapW * 0.85, diagLen, 0.028)),
-        this.mats.strap
-      );
-      sA.position.set(0, skidH + bodyH * 0.5, side * (d * 0.5 + 0.036));
-      sA.rotation.z = diagAng;
-      grp.add(sA);
-
-      const sB = sA.clone();
-      sB.rotation.z = -diagAng;
-      grp.add(sB);
     }
 
     this.root.add(grp);
@@ -497,24 +628,30 @@ export class SandstonePropBuilder {
     collide = true
   ): THREE.Group {
     const grp = new THREE.Group();
-    grp.position.set(x, yBase + h * 0.5, z);
+    grp.position.set(x, yBase, z);
     grp.rotation.order = 'YXZ';
     grp.rotation.y = rotY;
     grp.rotation.x = tiltX;
 
-    const body = new THREE.Mesh(this.g(new THREE.BoxGeometry(w, h, d)), this.mats.oliveCrate);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    grp.add(body);
+    const crateAsset = this.envAssets?.models.old_military_crate_closed;
+    if (crateAsset) {
+      const inst = this.placeScaledModel(crateAsset, w, h, d);
+      grp.add(inst);
+    } else {
+      const body = new THREE.Mesh(this.g(new THREE.BoxGeometry(w, h, d)), this.mats.oliveCrate);
+      body.position.y = h * 0.5;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      grp.add(body);
 
-    // Raised dark steel reinforcement battens + latches
-    for (const bx of [-w * 0.42, 0, w * 0.42]) {
-      const bat = new THREE.Mesh(
-        this.g(new THREE.BoxGeometry(0.08, h + 0.03, d + 0.03)),
-        this.mats.iron
-      );
-      bat.position.set(bx, 0, 0);
-      grp.add(bat);
+      for (const bx of [-w * 0.42, 0, w * 0.42]) {
+        const bat = new THREE.Mesh(
+          this.g(new THREE.BoxGeometry(0.08, h + 0.03, d + 0.03)),
+          this.mats.iron
+        );
+        bat.position.set(bx, h * 0.5, 0);
+        grp.add(bat);
+      }
     }
     this.root.add(grp);
     if (collide) {
@@ -986,34 +1123,342 @@ export class SandstonePropBuilder {
   }
 
   /**
-   * Weathered Wooden Merchant Barrel (Image 1 foreground!).
+   * Weathered Barrel prop using real 3D GLTF `barrel_03` with procedural fallback.
    */
-  public addWoodBarrel(x: number, yBase: number, z: number, collide = true): THREE.Group {
+  public addWoodBarrel(x: number, yBase: number, z: number, collide = true, rotY = 0): THREE.Group {
     const grp = new THREE.Group();
     grp.position.set(x, yBase, z);
-    const body = new THREE.Mesh(
-      this.g(new THREE.CylinderGeometry(0.42, 0.39, 1.05, 12)),
-      this.mats.barrelWood
-    );
-    body.position.y = 0.525;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    grp.add(body);
-    const hoopGeo = this.g(new THREE.TorusGeometry(0.42, 0.028, 6, 14));
-    hoopGeo.rotateX(Math.PI / 2);
-    for (const hy of [0.18, 0.52, 0.88]) {
-      const h = new THREE.Mesh(hoopGeo, this.mats.iron);
-      h.position.y = hy;
-      grp.add(h);
+    grp.rotation.y = rotY;
+
+    const barrelAsset = this.envAssets?.models.barrel_03;
+    if (barrelAsset) {
+      const inst = this.placeScaledModel(barrelAsset, 0.78, 1.04, 0.78);
+      grp.add(inst);
+    } else {
+      const body = new THREE.Mesh(
+        this.g(new THREE.CylinderGeometry(0.42, 0.39, 1.05, 12)),
+        this.mats.barrelWood
+      );
+      body.position.y = 0.525;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      grp.add(body);
+      const hoopGeo = this.g(new THREE.TorusGeometry(0.42, 0.028, 6, 14));
+      hoopGeo.rotateX(Math.PI / 2);
+      for (const hy of [0.18, 0.52, 0.88]) {
+        const h = new THREE.Mesh(hoopGeo, this.mats.iron);
+        h.position.y = hy;
+        grp.add(h);
+      }
     }
     this.root.add(grp);
-    if (collide) this.physics.addBox(x, yBase + 0.525, z, 0.88, 1.05, 0.88, 'concrete', true);
+    if (collide) this.physics.addBox(x, yBase + 0.525, z, 0.82, 1.05, 0.82, 'concrete', true);
     return grp;
   }
 
   /**
-   * Sagging Overhead Utility Power Cable strung between rooftop walls
-   * (iconic visual detail from Reference Image 2!).
+   * Realistic Concrete Jersey Road Barrier (GLTF `concrete_road_barrier_02`)
+   * with full collision box for crouch-peek tactical cover.
+   */
+  public addConcreteBarrier(
+    x: number,
+    yBase: number,
+    z: number,
+    rotY = 0,
+    targetWidth = 2.15,
+    collide = true
+  ): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(x, yBase, z);
+    grp.rotation.y = rotY;
+
+    const barrierAsset = this.envAssets?.models.concrete_road_barrier_02;
+    let w = targetWidth;
+    let h = 1.12;
+    let d = 0.62;
+    if (barrierAsset) {
+      const scale = targetWidth / barrierAsset.size.x;
+      w = barrierAsset.size.x * scale;
+      h = barrierAsset.size.y * scale;
+      d = barrierAsset.size.z * scale;
+      const inst = this.placeScaledModel(barrierAsset, w, h, d);
+      grp.add(inst);
+    } else {
+      const body = new THREE.Mesh(
+        this.g(new THREE.BoxGeometry(w, h, d)),
+        this.mats.ashlarTrim
+      );
+      body.position.y = h * 0.5;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      grp.add(body);
+    }
+    this.root.add(grp);
+    if (collide) {
+      const c = Math.abs(Math.cos(rotY));
+      const s = Math.abs(Math.sin(rotY));
+      this.physics.addBox(x, yBase + h * 0.5, z, c * w + s * d, h, s * w + c * d, 'concrete', true);
+    }
+    return grp;
+  }
+
+  /**
+   * Military Ammo Tin Cluster (GLTF `ammo_box`) placed beside cover crates.
+   */
+  public addAmmoBoxCluster(
+    x: number,
+    yBase: number,
+    z: number,
+    rotY = 0,
+    scale = 1.65
+  ): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(x, yBase, z);
+    grp.rotation.y = rotY;
+
+    const ammoAsset = this.envAssets?.models.ammo_box;
+    const placements: [number, number, number, number][] = [
+      [0, 0, 0, 0.12],
+      [0.34, 0, 0.18, -0.45],
+      [0.12, ammoAsset ? ammoAsset.size.y * scale * 0.96 : 0.28, 0.04, 0.35],
+    ];
+    for (const [ox, oy, oz, ry] of placements) {
+      if (ammoAsset) {
+        const inst = this.placeScaledModel(
+          ammoAsset,
+          ammoAsset.size.x * scale,
+          ammoAsset.size.y * scale,
+          ammoAsset.size.z * scale
+        );
+        inst.position.set(ox, oy, oz);
+        inst.rotation.y = ry;
+        grp.add(inst);
+      } else {
+        const tin = new THREE.Mesh(
+          this.g(new THREE.BoxGeometry(0.18, 0.26, 0.38)),
+          this.mats.oliveCrate
+        );
+        tin.position.set(ox, oy + 0.13, oz);
+        tin.rotation.y = ry;
+        tin.castShadow = true;
+        grp.add(tin);
+      }
+    }
+    this.root.add(grp);
+    return grp;
+  }
+
+  /**
+   * Weathered Green Steel Military Fuel Jerrycan (GLTF `metal_jerrycan_green`).
+   */
+  public addJerrycan(
+    x: number,
+    yBase: number,
+    z: number,
+    rotY = 0,
+    scale = 1.3
+  ): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(x, yBase, z);
+    grp.rotation.y = rotY;
+
+    const jAsset = this.envAssets?.models.metal_jerrycan_green;
+    if (jAsset) {
+      const inst = this.placeScaledModel(
+        jAsset,
+        jAsset.size.x * scale,
+        jAsset.size.y * scale,
+        jAsset.size.z * scale
+      );
+      grp.add(inst);
+    } else {
+      const can = new THREE.Mesh(
+        this.g(new THREE.BoxGeometry(0.42, 0.62, 0.22)),
+        this.mats.oliveCrate
+      );
+      can.position.y = 0.31;
+      can.castShadow = true;
+      grp.add(can);
+    }
+    this.root.add(grp);
+    return grp;
+  }
+
+  /**
+   * Ceramic Desert Planter Pot (GLTF `planter_pot_clay`) with desert foliage shrub.
+   */
+  public addClayPlanter(
+    x: number,
+    yBase: number,
+    z: number,
+    scale = 2.6,
+    collide = false
+  ): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(x, yBase, z);
+
+    const potAsset = this.envAssets?.models.planter_pot_clay;
+    let potH = 0.56;
+    let potW = 0.66;
+    if (potAsset) {
+      potW = potAsset.size.x * scale;
+      potH = potAsset.size.y * scale;
+      const inst = this.placeScaledModel(potAsset, potW, potH, potAsset.size.z * scale);
+      grp.add(inst);
+    } else {
+      const pot = new THREE.Mesh(
+        this.g(new THREE.CylinderGeometry(0.34, 0.24, potH, 10)),
+        this.mats.terracotta
+      );
+      pot.position.y = potH * 0.5;
+      pot.castShadow = true;
+      grp.add(pot);
+    }
+
+    // Layered organic desert olive foliage tufts inside the planter
+    const offsets: [number, number, number, number][] = [
+      [0, potH * 0.98, 0, 0.28],
+      [0.14, potH * 0.92, 0.1, 0.2],
+      [-0.13, potH * 0.94, 0.08, 0.21],
+      [0.05, potH * 0.92, -0.14, 0.19],
+    ];
+    for (const [fx, fy, fz, fr] of offsets) {
+      const tuft = new THREE.Mesh(
+        this.g(new THREE.DodecahedronGeometry(fr, 1)),
+        this.mats.shrubLeaf
+      );
+      tuft.position.set(fx, fy, fz);
+      tuft.scale.set(1.1, 0.88, 1.05);
+      tuft.castShadow = true;
+      tuft.receiveShadow = true;
+      grp.add(tuft);
+    }
+
+    this.root.add(grp);
+    if (collide) {
+      this.physics.addBox(x, yBase + potH * 0.5, z, potW, potH + 0.35, potW, 'concrete', true);
+    }
+    return grp;
+  }
+
+  /**
+   * Two-crate Open/Closed Military Supply Diorama (GLTF `old_military_crate`).
+   */
+  public addMilitaryPairDiorama(
+    x: number,
+    yBase: number,
+    z: number,
+    rotY = 0,
+    scale = 1.25,
+    collide = true
+  ): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(x, yBase, z);
+    grp.rotation.y = rotY;
+
+    const pairAsset = this.envAssets?.models.old_military_crate;
+    const w = pairAsset ? pairAsset.size.x * scale : 2.3;
+    const h = pairAsset ? pairAsset.size.y * scale : 0.72;
+    const d = pairAsset ? pairAsset.size.z * scale : 0.92;
+    if (pairAsset) {
+      grp.add(this.placeScaledModel(pairAsset, w, h, d));
+    } else {
+      const fallback = new THREE.Mesh(this.g(new THREE.BoxGeometry(w, h, d)), this.mats.oliveCrate);
+      fallback.position.y = h * 0.5;
+      fallback.castShadow = true;
+      fallback.receiveShadow = true;
+      grp.add(fallback);
+    }
+    this.root.add(grp);
+    if (collide) {
+      const c = Math.abs(Math.cos(rotY));
+      const s = Math.abs(Math.sin(rotY));
+      this.physics.addBox(x, yBase + h * 0.5, z, c * w + s * d, h, s * w + c * d, 'metal', true);
+    }
+    return grp;
+  }
+
+  /**
+   * Explosive Fuel Barrel Cluster using real 3D `barrel_03` GLTF props tinted hazard crimson
+   * with emissive fuse beacon on top.
+   */
+  public addExplosiveBarrelCluster(
+    x: number,
+    z: number,
+    beaconMat: THREE.Material
+  ): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const barrelAsset = this.envAssets?.models.barrel_03;
+
+    // Cloned crimson-tinted material for explosive hazard barrels
+    let hazardBarrelMat: THREE.MeshStandardMaterial | null = null;
+    if (barrelAsset) {
+      const srcMesh = barrelAsset.root.getObjectByProperty('isMesh', true) as THREE.Mesh | undefined;
+      if (srcMesh && srcMesh.material instanceof THREE.MeshStandardMaterial) {
+        hazardBarrelMat = srcMesh.material.clone();
+        hazardBarrelMat.color.setHex(0xd44036);
+        this.extraMats.push(hazardBarrelMat);
+      }
+    }
+
+    const offsets: [number, number, number][] = [
+      [0, 0, 0.2],
+      [0.78, 0.14, 1.4],
+      [0.34, -0.72, -0.8],
+    ];
+    for (const [ox, oz, ry] of offsets) {
+      if (barrelAsset) {
+        const inst = this.placeScaledModel(barrelAsset, 0.72, 1.04, 0.72);
+        inst.position.set(ox, 0, oz);
+        inst.rotation.y = ry;
+        if (hazardBarrelMat) {
+          inst.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.material = hazardBarrelMat!;
+            }
+          });
+        }
+        g.add(inst);
+      } else {
+        const b = new THREE.Mesh(
+          this.g(new THREE.CylinderGeometry(0.36, 0.36, 1.05, 12)),
+          this.mats.redDrum
+        );
+        b.position.set(ox, 0.525, oz);
+        b.castShadow = true;
+        b.receiveShadow = true;
+        g.add(b);
+      }
+    }
+    const cap = new THREE.Mesh(this.g(new THREE.BoxGeometry(0.22, 0.14, 0.22)), beaconMat);
+    cap.position.set(0.36, 1.09, -0.18);
+    g.add(cap);
+    this.root.add(g);
+    return g;
+  }
+
+  /**
+   * Subtle ground wear / dirt / grime decal plane so stone courtyards don't look sterile.
+   */
+  public addGroundWearDecal(
+    x: number,
+    yTop: number,
+    z: number,
+    w: number,
+    d: number,
+    rotY = 0
+  ): THREE.Mesh {
+    const decal = new THREE.Mesh(this.g(new THREE.PlaneGeometry(w, d)), this.mats.wearDecal);
+    decal.rotation.x = -Math.PI / 2;
+    decal.rotation.z = rotY;
+    decal.position.set(x, yTop, z);
+    this.root.add(decal);
+    return decal;
+  }
+
+  /**
+   * Sagging Overhead Utility Power Cable strung between rooftop walls.
    */
   public addOverheadCable(a: THREE.Vector3, b: THREE.Vector3, sag = 1.6): void {
     const mid = a.clone().add(b).multiplyScalar(0.5);
@@ -1034,5 +1479,6 @@ export class SandstonePropBuilder {
 
   public dispose(): void {
     for (const geo of this.geos) geo.dispose();
+    for (const m of this.extraMats) m.dispose();
   }
 }

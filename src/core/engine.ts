@@ -9,6 +9,7 @@ import { ViewModelRig } from '../combat/viewModel';
 import { EnemyManager } from '../enemies/enemyManager';
 import { GameDirector } from '../director/gameDirector';
 import { InputFrame, InputLayer } from '../input/inputLayer';
+import { EnvAssetPack, GameAssetLoader } from './assetLoader';
 import { createEnemyPalette, EnemyPalette } from './materials';
 import { PhysicsWorld, RayHitResult, raySphereIntersect } from './physics';
 import {
@@ -74,6 +75,8 @@ export class GameEngine {
   private _curLookPos = new THREE.Vector3(0.7, 1.18, 14);
 
   private textures!: ProceduralTextureSet;
+  private assetLoader: GameAssetLoader | null = null;
+  private envAssets: EnvAssetPack | null = null;
   private enemyPal!: EnemyPalette;
   private physics = new PhysicsWorld();
   private nav!: NavGrid;
@@ -245,7 +248,7 @@ export class GameEngine {
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
     canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
 
-    this.setLoad(0.35, 'Generating high-res PBR textures...');
+    this.setLoad(0.22, 'Preparing 3D asset & PBR texture loaders...');
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
       this.settings.fov,
@@ -261,8 +264,14 @@ export class GameEngine {
     this.textures = createProceduralTextures(maxAniso, texSize);
     this.enemyPal = createEnemyPalette();
 
-    this.setLoad(0.58, 'Constructing Airbase ASHFALL...');
-    this.airbase = buildAirbaseKestrel(this.scene, this.physics, this.textures);
+    this.assetLoader = new GameAssetLoader(this.renderer);
+    this.envAssets = await this.assetLoader.loadEnvAssetPack((fraction, label) => {
+      this.setLoad(0.24 + fraction * 0.42, label);
+    });
+    if (this.destroyed) return;
+
+    this.setLoad(0.68, 'Constructing Medina City environment...');
+    this.airbase = buildAirbaseKestrel(this.scene, this.physics, this.textures, this.envAssets);
     this.nav = new NavGrid(this.physics);
 
     this.setLoad(0.76, 'Setting up sky & searchlights...');
@@ -2529,6 +2538,8 @@ export class GameEngine {
     this.remotePlayers?.clearAll();
     this.showcase?.dispose();
     this.airbase?.dispose();
+    this.envAssets?.dispose();
+    this.assetLoader?.dispose();
     this.weather?.dispose();
     this.lighting?.dispose();
     this.textures?.dispose();

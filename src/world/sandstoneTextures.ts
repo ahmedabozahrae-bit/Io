@@ -53,6 +53,9 @@ export interface SandstoneTextureSet {
 
   siteADecal: THREE.CanvasTexture;
   siteBDecal: THREE.CanvasTexture;
+  wearDecalMap: THREE.CanvasTexture;
+  metalRough: THREE.CanvasTexture;
+  metalNormal: THREE.CanvasTexture;
   sandFloorMap: THREE.CanvasTexture;
   sandFloorNormal: THREE.CanvasTexture;
 
@@ -1009,6 +1012,66 @@ export function createSandstoneTextures(anisotropy = 4): SandstoneTextureSet {
     };
   };
 
+  // 18. Ground Dirt, Sand-Drift & Wear Grime Decal (eliminates sterile flagstones)
+  const buildWearDecal = () => {
+    const s = 256;
+    const [c, ctx] = makeCanvas(s, s);
+    ctx.clearRect(0, 0, s, s);
+    const grad = ctx.createRadialGradient(s * 0.5, s * 0.5, 10, s * 0.5, s * 0.5, s * 0.48);
+    grad.addColorStop(0, 'rgba(92,72,48,0.42)');
+    grad.addColorStop(0.45, 'rgba(116,92,64,0.24)');
+    grad.addColorStop(0.8, 'rgba(132,108,76,0.08)');
+    grad.addColorStop(1, 'rgba(132,108,76,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 120; i++) {
+      const x = s * 0.5 + (rand() - 0.5) * s * 0.72;
+      const y = s * 0.5 + (rand() - 0.5) * s * 0.72;
+      const r = 3 + rand() * 16;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(64,48,32,0.12)' : 'rgba(176,148,104,0.1)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return reg(finalizeColor(c, anisotropy, 1, 1, true));
+  };
+
+  // 19. Weathered Brushed Metal Roughness & Normal Map (no flat solid metal surfaces)
+  const buildWeatheredMetal = () => {
+    const s = 256;
+    const [rc, rctx] = makeCanvas(s, s);
+    const h = new Float32Array(s * s);
+    rctx.fillStyle = '#888888';
+    rctx.fillRect(0, 0, s, s);
+    h.fill(0.5);
+    for (let i = 0; i < 420; i++) {
+      const y = (rand() * s) | 0;
+      const len = 18 + rand() * 90;
+      const x = (rand() * s) | 0;
+      const shade = 95 + ((rand() * 115) | 0);
+      rctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+      rctx.fillRect(x, y, len, 1 + ((rand() * 2) | 0));
+      for (let k = 0; k < len; k++) {
+        h[y * s + ((x + k) % s)] += (rand() - 0.5) * 0.25;
+      }
+    }
+    for (let i = 0; i < 180; i++) {
+      const x = (rand() * s) | 0;
+      const y = (rand() * s) | 0;
+      const rad = 2 + rand() * 6;
+      rctx.fillStyle = 'rgba(220,220,220,0.28)';
+      rctx.beginPath();
+      rctx.arc(x, y, rad, 0, Math.PI * 2);
+      rctx.fill();
+    }
+    const normal = heightToNormal(h, s, s, 1.4);
+    normal.anisotropy = anisotropy;
+    return {
+      rough: reg(finalizeData(rc, anisotropy, 2, 2)),
+      normal: reg(normal),
+    };
+  };
+
   const ashlar = buildAshlar();
   const plaster = buildPlaster(208, 194, 170, 1);
   const terracotta = buildPlaster(158, 76, 66, 2);
@@ -1028,6 +1091,8 @@ export function createSandstoneTextures(anisotropy = 4): SandstoneTextureSet {
   const barrelWood = buildBarrelWood();
   const siteADecal = buildSiteDecal('A');
   const siteBDecal = buildSiteDecal('B');
+  const wearDecalMap = buildWearDecal();
+  const metalWeathered = buildWeatheredMetal();
   const sandFloor = buildSandFloor();
 
   return {
@@ -1069,6 +1134,9 @@ export function createSandstoneTextures(anisotropy = 4): SandstoneTextureSet {
     barrelWoodNormal: barrelWood.normal,
     siteADecal,
     siteBDecal,
+    wearDecalMap,
+    metalRough: metalWeathered.rough,
+    metalNormal: metalWeathered.normal,
     sandFloorMap: sandFloor.map,
     sandFloorNormal: sandFloor.normal,
     dispose: () => {
